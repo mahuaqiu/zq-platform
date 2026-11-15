@@ -358,71 +358,79 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <ElCard class="mb-3">
-      <div class="flex items-center gap-3 px-3 py-2">
-        <ElButton type="primary" @click="insertSnapshot">📷 插入步骤（截取全部设备）</ElButton>
-        <ElButton text @click="insertNote">📝 插入备注（当前设备画面）</ElButton>
-        <span class="text-xs text-gray-400">
-          场景里 A 操作后、B 收到了提示？点这里一次截取全部设备画面插入步骤 · 新步骤自动出现在下方操作流最顶部
-        </span>
-      </div>
-    </ElCard>
+    <!-- 左右分栏：远程桌面居左，操作流居右（消除缩放后两侧空白） -->
+    <div class="flex items-start gap-3">
+      <div class="min-w-0 flex-1">
+        <ElCard class="mb-3">
+          <div class="px-3 py-2 text-sm font-semibold">
+            {{ activeUser }} · {{ conns[activeUser]?.deviceType }} · {{ conns[activeUser]?.ip }}
+          </div>
+          <div class="bg-black" style="height: 50vh">
+            <ScreenDisplay
+              v-if="activeConn"
+              :key="activeUser"
+              :ref="(el: any) => { if (activeConn) activeConn.screenRef = el }"
+              :screenshot-url="activeConn.ws.screenshotBase64.value"
+              :screen-size="activeConn.ws.screenSize.value"
+              :ws-status="activeConn.ws.status.value"
+              :mouse-coord="activeConn.interaction.mouseCoord.value"
+              :is-in-screen="activeConn.interaction.isInScreen.value"
+              :click-indicator="activeConn.interaction.clickIndicator.value"
+              :is-dragging="activeConn.interaction.isDragging.value"
+              :drag-start="activeConn.interaction.dragStart.value"
+              :drag-end="activeConn.interaction.dragEnd.value"
+              :video-mode="activeConn.ws.videoMode.value"
+              @pointerdown="handlePointerDown(activeUser, $event)"
+              @pointerup="handlePointerUp(activeUser, $event)"
+              @pointermove="handlePointerMove(activeUser, $event)"
+              @pointercancel="handlePointerCancel(activeUser)"
+              @pointerleave="handlePointerLeave(activeUser)"
+              @wheel="handleWheel(activeUser, $event)"
+              @contextmenu="handleContextMenu(activeUser)"
+            />
+          </div>
+        </ElCard>
 
-    <ElCard class="mb-3">
-      <div class="px-3 py-2 text-sm font-semibold">
-        {{ activeUser }} · {{ conns[activeUser]?.deviceType }} · {{ conns[activeUser]?.ip }}
+        <!-- 插入步骤/备注：位于远程桌面下方（新步骤出现在右侧操作流最顶部） -->
+        <ElCard>
+          <div class="flex items-center gap-3 px-3 py-2">
+            <ElButton type="primary" @click="insertSnapshot">📷 插入步骤（截取全部设备）</ElButton>
+            <ElButton text @click="insertNote">📝 插入备注（当前设备画面）</ElButton>
+            <span class="text-xs text-gray-400">
+              场景里 A 操作后、B 收到了提示？点这里一次截取全部设备画面插入步骤 · 新步骤自动出现在右侧操作流最顶部
+            </span>
+          </div>
+        </ElCard>
       </div>
-      <div class="bg-black" style="height: 50vh">
-        <ScreenDisplay
-          v-if="activeConn"
-          :key="activeUser"
-          :ref="(el: any) => { if (activeConn) activeConn.screenRef = el }"
-          :screenshot-url="activeConn.ws.screenshotBase64.value"
-          :screen-size="activeConn.ws.screenSize.value"
-          :ws-status="activeConn.ws.status.value"
-          :mouse-coord="activeConn.interaction.mouseCoord.value"
-          :is-in-screen="activeConn.interaction.isInScreen.value"
-          :click-indicator="activeConn.interaction.clickIndicator.value"
-          :is-dragging="activeConn.interaction.isDragging.value"
-          :drag-start="activeConn.interaction.dragStart.value"
-          :drag-end="activeConn.interaction.dragEnd.value"
-          :video-mode="activeConn.ws.videoMode.value"
-          @pointerdown="handlePointerDown(activeUser, $event)"
-          @pointerup="handlePointerUp(activeUser, $event)"
-          @pointermove="handlePointerMove(activeUser, $event)"
-          @pointercancel="handlePointerCancel(activeUser)"
-          @pointerleave="handlePointerLeave(activeUser)"
-          @wheel="handleWheel(activeUser, $event)"
-          @contextmenu="handleContextMenu(activeUser)"
-        />
-      </div>
-    </ElCard>
 
-    <ElCard>
-      <div class="flex items-center px-3 py-2">
-        <span class="text-sm font-semibold">操作流</span>
-        <span class="ml-3 text-xs text-gray-400">已录制 {{ steps.length }} 个操作</span>
-        <span class="ml-auto text-xs text-gray-400">点击操作类型标签可重新归类 · 每次操作自动截取操作前画面</span>
-      </div>
-      <ElTable :data="steps" max-height="220" size="small">
-        <ElTableColumn label="截图" width="110">
-          <template #default="{ row }">
-            <img v-if="row.screenshot_url" :src="row.screenshot_url" class="h-9 rounded border" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="user" label="用户" width="70" />
-        <ElTableColumn label="操作" width="120">
-          <template #default="{ row }">
-            <ElTag size="small">{{ typeLabel(row.action_type) }}</ElTag>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="内容" min-width="200">
-          <template #default="{ row }">
-            {{ row.action_params?.target || row.action_params?.value || row.action_params?.text
-              || (row.action_params?.x ? `坐标(${row.action_params.x},${row.action_params.y})` : '') }}
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </ElCard>
+      <ElCard class="w-[460px] shrink-0">
+        <div class="flex items-center px-3 py-2">
+          <span class="text-sm font-semibold">操作流</span>
+          <span class="ml-3 text-xs text-gray-400">已录制 {{ steps.length }} 个操作</span>
+        </div>
+        <div style="height: calc(50vh + 34px)">
+          <ElTable :data="steps" height="100%" size="small">
+            <ElTableColumn label="截图" width="100">
+              <template #default="{ row }">
+                <img v-if="row.screenshot_url" :src="row.screenshot_url" class="h-9 rounded border" />
+              </template>
+            </ElTableColumn>
+            <ElTableColumn prop="user" label="用户" width="60" />
+            <ElTableColumn label="操作" width="110">
+              <template #default="{ row }">
+                <ElTag size="small">{{ typeLabel(row.action_type) }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="内容" min-width="150">
+              <template #default="{ row }">
+                {{ row.action_params?.target || row.action_params?.value || row.action_params?.text
+                  || (row.action_params?.x ? `坐标(${row.action_params.x},${row.action_params.y})` : '') }}
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </div>
+        <div class="px-3 pt-2 text-xs text-gray-400">最新在上 · 点击操作类型标签可重新归类 · 每次操作自动截取操作前画面</div>
+      </ElCard>
+    </div>
   </Page>
 </template>
