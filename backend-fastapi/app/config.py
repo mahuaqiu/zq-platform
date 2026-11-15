@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # 场景回放截图存储
     SCENARIO_SCREENSHOT_PATH: str = "/data/scenario_screenshots"
 
+    # OCR 服务地址（场景编辑器截图 OCR 热区直调，协议对齐 autotest/common/ocr_client.py；
+    # 留空时端点降级返回 {items: []}，前端转手输）
+    OCR_SERVICE_URL: str = ""
+
     # OAuth配置
     GRANT_ADMIN_TO_OAUTH_USER: bool = False  # 是否给OAuth用户授予管理员权限
     # Gitee OAuth

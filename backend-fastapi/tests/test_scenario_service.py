@@ -181,3 +181,51 @@ async def test_get_detail_maps_shot_urls(monkeypatch):
     assert s2["extra_shots"][0] == {"user": "B", "url": "/scenario-shots/sid/b.jpg"}
     assert s2["extra_shots"][1] == {"user": "C", "url": None}  # 缺失 shot 降级为 None
     assert s1["action_params"] == {"target": "快速会议"}
+
+
+async def test_abandon_removes_screenshot_dir(monkeypatch, tmp_path):
+    """abandon：软删记录后删除磁盘截图目录 SCENARIO_SCREENSHOT_PATH/{scenario_id}/。"""
+    db = _db()
+    scn = ScenarioScenario(id="sid", name="s", namespace="G", users_config=[], status="draft")
+    async def fake_get(db_, sid): return scn
+    async def fake_del_steps(db_, sid): pass
+    async def fake_del_shots(db_, sid): pass
+    async def fake_delete(db_, rid, **kw): return True
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
+    monkeypatch.setattr(scenario_service.ScenarioService, "_delete_steps", fake_del_steps)
+    monkeypatch.setattr("core.scenario.shot_store.delete_by_scenario", fake_del_shots)
+    monkeypatch.setattr(scenario_service.ScenarioService, "delete", fake_delete)
+    shot_dir = tmp_path / "sid"
+    shot_dir.mkdir()
+    (shot_dir / "step_A_1.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    monkeypatch.setattr(scenario_service.settings, "SCENARIO_SCREENSHOT_PATH", str(tmp_path))
+
+    ok = await scenario_service.ScenarioService.abandon(db, "sid")
+
+    assert ok is True
+    assert not shot_dir.exists()
+    # 目录不存在时同样安全（rmtree ignore_errors）
+    ok2 = await scenario_service.ScenarioService.abandon(db, "sid")
+    assert ok2 is True
+
+
+async def test_save_never_removes_screenshot_dir(monkeypatch, tmp_path):
+    """PUT 保存绝不删截图目录：编辑保存会换截图文件名，但目录必须保留。"""
+    db = _db()
+    scn = ScenarioScenario(id="sid", name="s", namespace="G", users_config=[], status="draft")
+    async def fake_get(db_, sid): return scn
+    async def fake_steps(db_, sid): return []
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_steps", fake_steps)
+    shot_dir = tmp_path / "sid"
+    shot_dir.mkdir()
+    (shot_dir / "step_A_1.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
+    monkeypatch.setattr(scenario_service.settings, "SCENARIO_SCREENSHOT_PATH", str(tmp_path))
+
+    await scenario_service.ScenarioService.save(
+        db, "sid",
+        ScenarioSaveRequest(steps=[StepIn(user="A", action_type="ocr_click", action_params={})]),
+    )
+
+    assert shot_dir.exists()
+    assert (shot_dir / "step_A_1.jpg").exists()

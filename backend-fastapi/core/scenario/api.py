@@ -1,6 +1,8 @@
 # core/scenario/api.py
 """场景回放路由。"""
+import base64
 import io
+import logging
 import re
 from pathlib import Path
 from typing import Optional
@@ -15,7 +17,9 @@ from app.config import settings
 from app.database import get_db
 from core.env_machine.model import EnvMachine
 from core.scenario import exporter as scenario_exporter
+from core.scenario import ocr_proxy as scenario_ocr_proxy
 from core.scenario import service as scenario_service
+from core.scenario.model import ScenarioScreenshot
 from core.scenario.schema import (
     KeepaliveResponse,
     RecordStartResponse,
@@ -28,6 +32,8 @@ from core.scenario.schema import (
 )
 from core.websocket.consumers.base import manager
 from utils.security import get_current_user_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/scenario", tags=["场景回放"])
 
@@ -73,6 +79,42 @@ async def get_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
     if not detail:
         raise HTTPException(status_code=404, detail="场景不存在")
     return detail
+
+
+@router.get("/{scenario_id}/ocr/{shot_id}", summary="截图 OCR 热区(懒加载缓存)")
+async def get_shot_ocr(scenario_id: str, shot_id: str, db: AsyncSession = Depends(get_db)):
+    """返回截图 OCR 识别结果 [{text,bbox,center}]。
+
+    结果懒加载缓存进 shot.ocr_result；OCR 服务未配置/调用失败时降级返回
+    {items: []}（前端转手输），绝不 500。
+    """
+    result = await db.execute(
+        select(ScenarioScreenshot).where(
+            ScenarioScreenshot.id == shot_id,
+            ScenarioScreenshot.scenario_id == scenario_id,
+            ScenarioScreenshot.is_deleted == False,  # noqa: E712
+        )
+    )
+    shot = result.scalar_one_or_none()
+    if not shot:
+        raise HTTPException(status_code=404, detail="截图不存在")
+    if shot.ocr_result is not None:
+        return {"items": shot.ocr_result}
+    path = Path(settings.SCENARIO_SCREENSHOT_PATH) / shot.file_path
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        # 孤儿截图记录（磁盘文件已缺失）：降级空列表，不阻断编辑
+        logger.warning(f"OCR 截图读取失败 scenario={scenario_id} shot={shot_id}: {exc}")
+        return {"items": []}
+    image_b64 = base64.b64encode(raw).decode("utf-8")
+    items = await scenario_ocr_proxy.extract(image_b64)
+    if items is None:
+        # 未配置或调用失败：降级空列表且不落库，便于服务恢复后重试
+        return {"items": []}
+    shot.ocr_result = items
+    await db.commit()
+    return {"items": items}
 
 
 @router.put("/{scenario_id}", summary="保存场景(steps 全量替换, 状态转 saved)")
@@ -166,7 +208,8 @@ async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
             rel = s["screenshot_url"].split("/scenario-shots/", 1)[-1]
             path = (settings.SCENARIO_SCREENSHOT_PATH + "/" + rel)
             try:
-                files[f"screenshots/step{s['seq']}.png"] = Path(path).read_bytes()
+                # 导出契约冻结：截图为 JPEG 字节，zip 成员统一 screenshots/step{seq}.jpg
+                files[f"screenshots/step{s['seq']}.jpg"] = Path(path).read_bytes()
             except OSError:
                 # 文件缺失/无权限等：跳过该截图，不阻断导出
                 pass

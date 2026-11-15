@@ -40,10 +40,17 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
             lines.append(f"- 目标文字: {params['target']}")
         if params.get("value"):
             lines.append(f"- {'命令' if s['action_type'] == 'cmd_exec' else '输入内容'}: {params['value']}")
-        if params.get("timeout"):
+        if params.get("match_mode"):
+            # 导出契约冻结：params 含 match_mode 时渲染匹配行，超时内联（避免与独立超时行重复）
+            match_line = f"- 匹配: {params['match_mode']}"
+            if params.get("timeout"):
+                match_line += f" · 超时 {params['timeout']}ms"
+            lines.append(match_line)
+        elif params.get("timeout"):
             lines.append(f"- 超时: {params['timeout']}ms")
         if s.get("screenshot_url"):
-            lines.append(f"- 截图: screenshots/step{s['seq']}.png")
+            # 导出契约冻结：截图为 JPEG 字节，md 引用与 zip 成员统一 screenshots/step{seq}.jpg
+            lines.append(f"- 截图: screenshots/step{s['seq']}.jpg")
         if s["action_type"] == "verify":
             lines.append(
                 f"- 验证点: {params.get('sub', '')}「{params.get('target', '')}」{params.get('timeout', '')}s"

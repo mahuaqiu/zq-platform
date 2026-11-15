@@ -1,5 +1,5 @@
 # tests/test_scenario_exporter.py
-"""导出器：模板渲染 + 禁用过滤 + zip 构建。"""
+"""导出器：模板渲染 + 禁用过滤 + zip 构建 + 导出契约冻结(.jpg / - 匹配: 行)。"""
 import io
 import zipfile
 from unittest.mock import AsyncMock
@@ -15,7 +15,8 @@ SCN = {
 }
 STEPS = [
     {"seq": 1, "user": "A", "source": "recorded", "action_type": "ocr_click",
-     "action_params": {"target": "快速会议"}, "screenshot_url": "/s/1.png", "enabled": True},
+     "action_params": {"target": "快速会议", "match_mode": "exact", "timeout": 5000},
+     "screenshot_url": "/s/1.png", "enabled": True},
     {"seq": 2, "user": "B", "source": "manual", "action_type": "cmd_exec",
      "action_params": {"value": "@tools/x.ps1"}, "screenshot_url": None,
      "enabled": False, "note": "清理环境"},
@@ -23,6 +24,9 @@ STEPS = [
      "action_params": {"sub": "ocr_wait", "target": "等候室", "timeout": 5},
      "screenshot_url": "/s/3.png", "enabled": True,
      "verify": [{"sub": "ocr_wait", "target": "等候室", "timeout": 5}]},
+    {"seq": 4, "user": "A", "source": "recorded", "action_type": "ocr_wait",
+     "action_params": {"target": "等候室", "timeout": 3000}, "screenshot_url": None,
+     "enabled": True},
 ]
 
 
@@ -34,17 +38,42 @@ def test_render_markdown_filters_disabled_and_has_fixed_fields():
     assert "## STEP 1 [userA·web] 点击OCR文字" in md
     assert "- 动作: ocr_click" in md
     assert "- 目标文字: 快速会议" in md
-    assert "- 截图: screenshots/step1.png" in md
+    # 导出契约冻结：截图引用统一 .jpg（截图为 JPEG 字节）
+    assert "- 截图: screenshots/step1.jpg" in md
+    assert ".png" not in md
     assert "STEP 2" not in md  # 禁用步骤不导出
     assert "- 验证点: ocr_wait「等候室」5s" in md
 
 
+def test_render_markdown_match_mode_line_contract():
+    """导出契约冻结：params 含 match_mode 时渲染 `- 匹配: {mode} · 超时 {t}ms`，
+    超时内联到匹配行（不重复渲染独立超时行）；无 match_mode 时保持独立超时行。"""
+    md = render_markdown(SCN, STEPS)
+    assert "- 匹配: exact · 超时 5000ms" in md
+    # 匹配行与独立超时行不重复
+    assert "- 超时: 5000ms" not in md
+    # 无 match_mode 的步骤仍渲染独立超时行
+    assert "- 超时: 3000ms" in md
+
+
+def test_render_markdown_match_mode_without_timeout():
+    """含 match_mode 但无 timeout：仅渲染匹配模式部分。"""
+    steps = [
+        {"seq": 1, "user": "A", "source": "recorded", "action_type": "ocr_click",
+         "action_params": {"target": "登录", "match_mode": "fuzzy"}, "screenshot_url": None,
+         "enabled": True},
+    ]
+    md = render_markdown(SCN, steps)
+    assert "- 匹配: fuzzy" in md
+    assert "- 超时:" not in md
+
+
 def test_build_zip_contains_md_and_shots():
-    data = build_zip("# t", {"screenshots/step1.png": b"img"})
+    data = build_zip("# t", {"screenshots/step1.jpg": b"img"})
     zf = zipfile.ZipFile(io.BytesIO(data))
     names = zf.namelist()
     assert "steps.md" in names
-    assert "screenshots/step1.png" in names
+    assert "screenshots/step1.jpg" in names
 
 
 async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
@@ -58,7 +87,7 @@ async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
 
     shot_dir = tmp_path / "sid1"
     shot_dir.mkdir()
-    (shot_dir / "step1.png").write_bytes(b"png-bytes")
+    (shot_dir / "step1.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg-bytes")
     monkeypatch.setattr(settings, "SCENARIO_SCREENSHOT_PATH", str(tmp_path))
 
     detail = {
@@ -69,7 +98,7 @@ async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
         "steps": [
             {"seq": 1, "user": "A", "source": "recorded", "action_type": "ocr_click",
              "action_params": {"target": "快速会议"}, "enabled": True,
-             "screenshot_url": "/scenario-shots/sid1/step1.png"},
+             "screenshot_url": "/scenario-shots/sid1/step1.jpg"},
         ],
     }
 
@@ -88,9 +117,12 @@ async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
     # 真正的回归锁定：header 值必须可被 Starlette latin-1 编码而不抛 UnicodeEncodeError
     disp.encode("latin-1")
 
-    # zip 内容：截图真实读回（OSError 兜底不吞掉成功路径）
+    # zip 内容：截图真实读回，zip 成员统一 screenshots/step{seq}.jpg
     body = b"".join([chunk async for chunk in resp.body_iterator])
     zf = zipfile.ZipFile(io.BytesIO(body))
-    assert "screenshots/step1.png" in zf.namelist()
-    assert zf.read("screenshots/step1.png") == b"png-bytes"
-
+    assert "screenshots/step1.jpg" in zf.namelist()
+    assert "screenshots/step1.png" not in zf.namelist()
+    assert zf.read("screenshots/step1.jpg") == b"\xff\xd8\xff\xe0jpeg-bytes"
+    # md 引用与 zip 成员一致
+    md = zf.read("steps.md").decode("utf-8")
+    assert "- 截图: screenshots/step1.jpg" in md

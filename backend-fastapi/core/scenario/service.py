@@ -1,8 +1,11 @@
 # core/scenario/service.py
 """场景回放服务：CRUD + 状态机 + 步骤管理 + 录制会话 + 导出调度。"""
+import asyncio
 import inspect
+import shutil
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
 import httpx
@@ -12,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.base_service import BaseService
+from app.config import settings
 from core.env_machine.pool_manager import EnvPoolManager
 from core.env_machine.pool_manager import EnvPoolManager as _PM  # noqa: F401
 from core.scenario.model import ScenarioScenario, ScenarioScreenshot, ScenarioStep
@@ -123,14 +127,24 @@ class ScenarioService(BaseService):
 
     @classmethod
     async def abandon(cls, db: AsyncSession, scenario_id: str) -> bool:
-        """放弃录制：软删场景并清空步骤/截图记录。"""
+        """放弃录制/删除场景：软删记录并清空步骤/截图记录，随后删除磁盘截图目录。
+
+        注意：编辑保存（save）绝不删目录——保存会更换截图文件名，但目录必须保留。
+        """
         scn = await cls.get_by_id(db, scenario_id)
         if not scn:
             return False
         await cls._delete_steps(db, scenario_id)
         from core.scenario.shot_store import delete_by_scenario
         await delete_by_scenario(db, scenario_id)
-        return await cls.delete(db, scenario_id)  # BaseService 软删
+        ok = await cls.delete(db, scenario_id)  # BaseService 软删
+        # 记录清理后删除磁盘截图目录；ignore_errors 兜底目录缺失/被占用等异常
+        await asyncio.to_thread(
+            shutil.rmtree,
+            Path(settings.SCENARIO_SCREENSHOT_PATH) / scenario_id,
+            ignore_errors=True,
+        )
+        return ok
 
     # ---------- 步骤 ----------
 
