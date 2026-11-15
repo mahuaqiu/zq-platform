@@ -2,8 +2,6 @@
 """ScenarioService 状态机与步骤管理单测。"""
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 from core.scenario import service as scenario_service
 from core.scenario.model import ScenarioScenario, ScenarioScreenshot, ScenarioStep
 from core.scenario.schema import ScenarioCreateRequest, ScenarioSaveRequest, StepIn
@@ -30,13 +28,23 @@ async def test_create_draft_defaults(monkeypatch):
     db.commit.assert_awaited()
 
 
-async def test_save_replaces_steps_and_marks_saved(monkeypatch):
+def _old_step(sid: str, step_id: str, seq: int, **kw) -> ScenarioStep:
+    return ScenarioStep(
+        id=step_id, scenario_id=sid, seq=seq, user=kw.get("user", "A"),
+        source=kw.get("source", "recorded"), action_type=kw.get("action_type", "ocr_click"),
+        action_params=kw.get("action_params", {}), screenshot_id=kw.get("screenshot_id"),
+        extra_shots=kw.get("extra_shots"), enabled=kw.get("enabled", True), note=kw.get("note"),
+    )
+
+
+async def test_save_inserts_steps_without_id(monkeypatch):
+    """编辑器保存（无 id 步骤）：全新插入、旧步骤清空、status→saved。"""
     db = _db()
     scn = ScenarioScenario(name="s", namespace="Gamma", users_config=[{"user": "A", "tag": "web"}], status="draft")
     async def fake_get(db_, sid): return scn
+    async def fake_steps(db_, sid): return []
     monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
-    del_steps = AsyncMock()
-    monkeypatch.setattr(scenario_service.ScenarioService, "_delete_steps", del_steps)
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_steps", fake_steps)
     saved = await scenario_service.ScenarioService.save(
         db, "sid",
         ScenarioSaveRequest(steps=[
@@ -46,7 +54,68 @@ async def test_save_replaces_steps_and_marks_saved(monkeypatch):
     )
     assert saved.status == "saved"
     assert db.add.call_count == 2
-    del_steps.assert_awaited_once()
+    db.delete.assert_not_awaited()
+
+
+async def test_save_keeps_screenshot_by_step_id(monkeypatch):
+    """编辑器保存（id 命中）：就地 UPDATE 保留 screenshot_id/extra_shots，seq 按传入顺序重排。"""
+    db = _db()
+    scn = ScenarioScenario(name="s", namespace="Gamma", users_config=[{"user": "A", "tag": "web"}], status="draft")
+    st1 = _old_step("sid", "st1", 0, screenshot_id="shot1", extra_shots=[{"user": "B", "shot_id": "shot2"}])
+    st2 = _old_step("sid", "st2", 1, user="B", action_type="cmd_exec", action_params={"value": "x"})
+    async def fake_get(db_, sid): return scn
+    async def fake_steps(db_, sid): return [st1, st2]
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_steps", fake_steps)
+    saved = await scenario_service.ScenarioService.save(
+        db, "sid",
+        ScenarioSaveRequest(steps=[
+            StepIn(id="st2", user="B", action_type="cmd_exec", action_params={"value": "y"}),
+            StepIn(id="st1", user="A", action_type="ocr_click", action_params={"target": "新目标"}, note="改备注"),
+        ]),
+    )
+    assert saved.status == "saved"
+    # 就地更新：不新增、不删除
+    db.add.assert_not_called()
+    db.delete.assert_not_awaited()
+    # 顺序重排 + 字段更新
+    assert st2.seq == 0 and st2.action_params == {"value": "y"}
+    assert st1.seq == 1 and st1.action_params == {"target": "新目标"} and st1.note == "改备注"
+    # 截图保留
+    assert st1.screenshot_id == "shot1"
+    assert st1.extra_shots == [{"user": "B", "shot_id": "shot2"}]
+    assert st2.screenshot_id is None
+
+
+async def test_save_deletes_removed_and_inserts_new(monkeypatch):
+    """编辑器保存：id 未出现在传入列表的旧步骤删除；无 id/未命中 id 的新步骤插入且不带截图。"""
+    db = _db()
+    scn = ScenarioScenario(name="s", namespace="Gamma", users_config=[{"user": "A", "tag": "web"}], status="draft")
+    st1 = _old_step("sid", "st1", 0, screenshot_id="shot1")
+    st2 = _old_step("sid", "st2", 1, screenshot_id="shot2")
+    st3 = _old_step("sid", "st3", 2)
+    async def fake_get(db_, sid): return scn
+    async def fake_steps(db_, sid): return [st1, st2, st3]
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_steps", fake_steps)
+    saved = await scenario_service.ScenarioService.save(
+        db, "sid",
+        ScenarioSaveRequest(steps=[
+            StepIn(id="st1", user="A", action_type="ocr_click", action_params={"target": "t"}),
+            StepIn(user="A", action_type="wait", action_params={"time": 2}),
+            StepIn(id="ghost", user="B", action_type="paste", action_params={"value": "v"}),
+        ]),
+    )
+    assert saved.status == "saved"
+    # st2/st3 不在传入列表 → 删除
+    deleted = [c[0][0].id for c in db.delete.await_args_list]
+    assert deleted == ["st2", "st3"]
+    # st1 保留截图；2 条新步骤（无 id + 未命中 id）全新插入
+    assert st1.screenshot_id == "shot1" and st1.seq == 0
+    assert db.add.call_count == 2
+    added = [c[0][0] for c in db.add.call_args_list]
+    assert all(s.screenshot_id is None and s.extra_shots is None for s in added)
+    assert [s.seq for s in added] == [1, 2]
 
 
 async def test_add_steps_batch_sequential_seq(monkeypatch):

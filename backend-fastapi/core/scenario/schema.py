@@ -19,6 +19,7 @@ class ScenarioCreateRequest(BaseModel):
 
 class StepIn(BaseModel):
     """步骤入参（保存全量替换 / worker 回传共用）。"""
+    id: Optional[str] = Field(None, description="已有步骤ID；编辑器保存传入以保留截图，未命中视为新增")
     user: str
     source: str = Field(default="recorded", description="recorded|manual|verify")
     action_type: str

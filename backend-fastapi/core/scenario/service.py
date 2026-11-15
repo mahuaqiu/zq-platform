@@ -3,7 +3,7 @@
 import inspect
 import uuid
 from datetime import datetime, timedelta
-from typing import Any, Optional
+from typing import Optional
 
 import httpx
 from sqlalchemy import delete as sa_delete
@@ -89,8 +89,32 @@ class ScenarioService(BaseService):
         if data.description is not None:
             scn.description = data.description
         if data.steps is not None:
-            await cls._delete_steps(db, scenario_id)
-            await cls._insert_steps(db, scenario_id, data.steps, start_seq=0)
+            # 编辑器保存：StepIn.id 命中已有步骤 → 就地 UPDATE（保留 screenshot_id/extra_shots）；
+            # 无 id 或 id 未命中 → 新增插入（不带截图）；不在传入列表中的旧步骤删除。
+            old_steps = await cls.get_steps(db, scenario_id)
+            old_by_id = {s.id: s for s in old_steps}
+            incoming_ids = {item.id for item in data.steps if item.id}
+            for old in old_steps:
+                if old.id not in incoming_ids:
+                    await db.delete(old)
+            seq = 0
+            for item in data.steps:
+                existing = old_by_id.get(item.id) if item.id else None
+                if existing is not None:
+                    existing.seq = seq
+                    existing.user = item.user
+                    existing.source = item.source
+                    existing.action_type = item.action_type
+                    existing.action_params = item.action_params
+                    existing.enabled = item.enabled
+                    existing.note = item.note
+                else:
+                    db.add(ScenarioStep(
+                        scenario_id=scenario_id, seq=seq, user=item.user, source=item.source,
+                        action_type=item.action_type, action_params=item.action_params,
+                        screenshot_id=None, extra_shots=None, enabled=item.enabled, note=item.note,
+                    ))
+                seq += 1
         scn.status = "saved"
         scn.recording_session_id = None
         await db.commit()
