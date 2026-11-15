@@ -303,6 +303,7 @@ async def clear_and_init_menus():
                 parent_id=menu_data.get("parent_id"),
                 order=menu_data.get("order", 0),
                 sort=menu_data.get("order", 0),
+                keepAlive=menu_data.get("keepAlive", False),
             )
             session.add(menu)
             print(f"    创建: {menu_data['title']} ({menu_data['id']})")
