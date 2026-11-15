@@ -1,8 +1,10 @@
 # core/scenario/api.py
 """场景回放路由。"""
 import io
+import re
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -154,7 +156,6 @@ async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
     tag_by_user = {u["user"]: u["tag"] for u in detail["users_config"]}
     detail["_tag_by_user"] = tag_by_user
     md = scenario_exporter.render_markdown(detail, steps)
-    import base64 as b64lib
     files: dict[str, bytes] = {}
     for s in steps:
         if s.get("enabled") and s.get("screenshot_url"):
@@ -163,12 +164,21 @@ async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
             path = (settings.SCENARIO_SCREENSHOT_PATH + "/" + rel)
             try:
                 files[f"screenshots/step{s['seq']}.png"] = Path(path).read_bytes()
-            except FileNotFoundError:
+            except OSError:
+                # 文件缺失/无权限等：跳过该截图，不阻断导出
                 pass
     data = scenario_exporter.build_zip(md, files)
-    filename = (detail["name"] or "scenario").replace("/", "_")
+    # Content-Disposition 头值会被 Starlette 以 latin-1 编码，中文场景名必须走 RFC 5987 双表达
+    safe_name = re.sub(r'[\\/"\x00-\x1f]', "_", detail["name"] or "scenario")
+    ascii_fallback = safe_name.encode("ascii", "ignore").decode() or "scenario"
+    encoded = quote(safe_name)
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}.zip"'},
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_fallback}.zip"; '
+                f"filename*=UTF-8''{encoded}.zip"
+            )
+        },
     )
