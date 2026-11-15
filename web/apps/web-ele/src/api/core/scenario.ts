@@ -31,6 +31,10 @@ export interface Scenario {
 }
 
 export interface StepIn {
+  /** 已有步骤ID：编辑器保存传入以保留截图（后端按 id 就地更新），未命中/不传视为新增 */
+  id?: null | string;
+  /** 编辑器保存时回传展示序号；后端按传入顺序重排，此字段仅为前端往返兼容 */
+  seq?: number;
   user: string;
   source?: string;
   action_type: string;
