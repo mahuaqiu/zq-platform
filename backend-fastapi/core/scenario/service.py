@@ -2,6 +2,7 @@
 """场景回放服务：CRUD + 状态机 + 步骤管理 + 录制会话 + 导出调度。"""
 import asyncio
 import inspect
+import json
 import shutil
 import uuid
 from datetime import datetime, timedelta
@@ -9,9 +10,13 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
+from sqlalchemy import bindparam as sa_bindparam
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func as sa_func
-from sqlalchemy import select
+from sqlalchemy import cast as sa_cast
+from sqlalchemy import or_, select
+from sqlalchemy import text as sa_text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.base_service import BaseService
@@ -234,10 +239,33 @@ class ScenarioService(BaseService):
     # ---------- 查询 ----------
 
     @classmethod
-    async def list_scenarios(cls, db: AsyncSession, page: int, page_size: int, keyword: Optional[str]) -> tuple[list, int]:
+    async def list_scenarios(
+        cls, db: AsyncSession, page: int, page_size: int,
+        keyword: Optional[str] = None, creator: Optional[str] = None, tag: Optional[str] = None,
+    ) -> tuple[list, int]:
+        # 筛选对齐设计稿：名称/描述关键字 + 创建人姓名/用户名 + 场景用户标签
         filters = [ScenarioScenario.is_deleted == False]  # noqa: E712
         if keyword:
-            filters.append(ScenarioScenario.name.ilike(f"%{keyword}%"))
+            kw = f"%{keyword}%"
+            filters.append(or_(ScenarioScenario.name.ilike(kw), ScenarioScenario.description.ilike(kw)))
+        if tag:
+            # users_config 列为通用 JSON，用 JSONB 包含算子匹配 [{"tag": tag}]
+            filters.append(
+                sa_cast(ScenarioScenario.users_config, JSONB).op("@>")(
+                    sa_cast(json.dumps([{"tag": tag}], ensure_ascii=False), JSONB)
+                )
+            )
+        if creator:
+            # 创建人姓名/用户名 → core_user.id 集合。用原生 SQL 取用户 ID，
+            # 避免 ORM 方式 import User 触发 user/dept 关联 mapper 注册（测试环境缺 Dept）
+            ures = await db.execute(
+                sa_text(
+                    "SELECT id FROM core_user WHERE is_deleted = false "
+                    "AND (name ILIKE :kw OR username ILIKE :kw)"
+                ),
+                {"kw": f"%{creator}%"},
+            )
+            filters.append(ScenarioScenario.sys_creator_id.in_(list(ures.scalars())))
         total_result = await db.execute(
             select(sa_func.count()).select_from(ScenarioScenario).where(*filters)
         )
@@ -245,11 +273,36 @@ class ScenarioService(BaseService):
         result = await db.execute(
             select(ScenarioScenario)
             .where(*filters)
-            .order_by(ScenarioScenario.sys_create_datetime.desc(), ScenarioScenario.id)
+            # 列表展示「最近更新」，按更新时间倒序
+            .order_by(ScenarioScenario.sys_update_datetime.desc(), ScenarioScenario.id)
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        return list(result.scalars()), total
+        rows = list(result.scalars())
+        # 批量解析创建人姓名（name 优先，缺省回退 username）
+        creator_ids = {r.sys_creator_id for r in rows if r.sys_creator_id}
+        name_by_id = {}
+        if creator_ids:
+            ures = await db.execute(
+                sa_text(
+                    "SELECT id, COALESCE(NULLIF(name, ''), username) AS display_name "
+                    "FROM core_user WHERE id IN :ids"
+                ).bindparams(sa_bindparam("ids", expanding=True)),
+                {"ids": list(creator_ids)},
+            )
+            name_by_id = {u.id: u.display_name for u in ures}
+        items = [
+            {
+                "id": r.id, "name": r.name, "description": r.description,
+                "namespace": r.namespace, "users_config": r.users_config,
+                "status": r.status,
+                "sys_create_datetime": r.sys_create_datetime,
+                "sys_update_datetime": r.sys_update_datetime,
+                "creator_name": name_by_id.get(r.sys_creator_id),
+            }
+            for r in rows
+        ]
+        return items, total
 
     @classmethod
     async def get_detail(cls, db: AsyncSession, scenario_id: str) -> Optional[dict]:

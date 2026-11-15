@@ -55,10 +55,14 @@ async def create_scenario(
 async def list_scenarios(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    keyword: Optional[str] = Query(None),
+    keyword: Optional[str] = Query(None, description="场景名称/描述关键字"),
+    creator: Optional[str] = Query(None, description="创建人姓名/用户名"),
+    tag: Optional[str] = Query(None, description="场景用户标签"),
     db: AsyncSession = Depends(get_db),
 ):
-    items, total = await scenario_service.ScenarioService.list_scenarios(db, page, page_size, keyword)
+    items, total = await scenario_service.ScenarioService.list_scenarios(
+        db, page, page_size, keyword=keyword, creator=creator, tag=tag,
+    )
     return {"items": items, "total": total}
 
 

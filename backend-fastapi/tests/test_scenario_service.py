@@ -236,3 +236,53 @@ async def test_save_never_removes_screenshot_dir(monkeypatch, tmp_path):
 
     assert shot_dir.exists()
     assert (shot_dir / "step_A_1.jpg").exists()
+
+
+# ---- 列表筛选与创建人解析（对齐设计稿：名称/描述+创建人+标签筛选、最近更新排序、creator_name） ----
+
+class _FakeRow:
+    """模拟 ScenarioScenario ORM 行（只含 list_scenarios 用到的字段）。"""
+
+    def __init__(self, rid: str, creator_id: str | None = "u1"):
+        self.id = rid
+        self.name = f"场景{rid}"
+        self.description = None
+        self.namespace = "Gamma"
+        self.users_config = [{"user": "A", "tag": "web"}]
+        self.status = "saved"
+        self.sys_create_datetime = "2026-11-15 10:00:00"
+        self.sys_update_datetime = "2026-11-15 11:00:00"
+        self.sys_creator_id = creator_id
+        self.is_deleted = False
+
+
+async def test_list_scenarios_attaches_creator_name():
+    db = _db()
+    count_result = MagicMock()
+    count_result.scalar.return_value = 2
+    rows_result = MagicMock()
+    rows_result.scalars.return_value = [_FakeRow("s1"), _FakeRow("s2", creator_id="u2")]
+    from types import SimpleNamespace
+    users_result = [SimpleNamespace(id="u1", display_name="张三"),
+                    SimpleNamespace(id="u2", display_name="lisi")]
+    db.execute = AsyncMock(side_effect=[count_result, rows_result, users_result])
+    items, total = await scenario_service.ScenarioService.list_scenarios(db, 1, 20)
+    assert total == 2
+    assert items[0]["creator_name"] == "张三"
+    assert items[1]["creator_name"] == "lisi"
+    assert items[0]["sys_update_datetime"] == "2026-11-15 11:00:00"
+
+
+async def test_list_scenarios_creator_filter_no_match(monkeypatch):
+    """creator 筛选无匹配用户时应附加空 in_ 过滤（返回 0 条，不报错）。"""
+    db = _db()
+    user_ids_result = MagicMock()
+    user_ids_result.scalars.return_value = []  # 无匹配用户
+    count_result = MagicMock()
+    count_result.scalar.return_value = 0
+    rows_result = MagicMock()
+    rows_result.scalars.return_value = []  # 场景行也必然为空
+    db.execute = AsyncMock(side_effect=[user_ids_result, count_result, rows_result])
+    items, total = await scenario_service.ScenarioService.list_scenarios(db, 1, 20, creator="不存在")
+    assert total == 0
+    assert items == []

@@ -9,8 +9,8 @@ import { Page } from '@vben/common-ui';
 import { useAccessStore } from '@vben/stores';
 
 import {
-  ElButton, ElCard, ElDialog, ElInput, ElMessage, ElMessageBox, ElOption,
-  ElPagination, ElSelect, ElTable, ElTableColumn, ElTag,
+  ElButton, ElCard, ElDialog, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput,
+  ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn,
 } from 'element-plus';
 
 import {
@@ -24,18 +24,48 @@ defineOptions({ name: 'ScenarioList' });
 const router = useRouter();
 const loading = ref(false);
 const total = ref(0);
-const query = reactive({ page: 1, page_size: 20, keyword: '' });
+// 筛选对齐设计稿：名称/描述关键字 + 创建人 + 标签
+const query = reactive({ page: 1, page_size: 20, keyword: '', creator: '', tag: '' });
 const rows = ref<Scenario[]>([]);
+// 列表筛选标签选项：从已加载行的 users_config 收集去重（分页场景下足够用）
+const filterTags = ref<string[]>([]);
 
 async function loadData() {
   loading.value = true;
   try {
-    const res = await getScenarioListApi({ ...query });
+    const res = await getScenarioListApi({ ...query, keyword: query.keyword || undefined, creator: query.creator || undefined, tag: query.tag || undefined });
     rows.value = res.items;
     total.value = res.total;
+    const tags = new Set(filterTags.value);
+    for (const r of res.items) for (const u of r.users_config) tags.add(u.tag);
+    filterTags.value = [...tags].sort();
   } finally {
     loading.value = false;
   }
+}
+
+function resetFilter() {
+  query.keyword = '';
+  query.creator = '';
+  query.tag = '';
+  query.page = 1;
+  loadData();
+}
+
+function fmtTime(s?: null | string) {
+  return s ? s.replace('T', ' ').slice(0, 19) : '';
+}
+
+// 用户 chips 颜色（对齐原型 v7：A 蓝 / B 绿 / C 紫 / D 橙，其余灰）
+const USER_COLORS: Record<string, { bg: string; border: string; color: string }> = {
+  A: { bg: '#ecf5ff', border: '#d9ecff', color: '#409EFF' },
+  B: { bg: '#f0f9eb', border: '#e1f3d8', color: '#67C23A' },
+  C: { bg: '#f3efff', border: '#e4dcfb', color: '#8B5CF6' },
+  D: { bg: '#fdf6ec', border: '#faecd8', color: '#E6A23C' },
+};
+function chipStyle(user: string) {
+  const c = USER_COLORS[user] || { bg: '#f4f4f5', border: '#e9e9eb', color: '#909399' };
+  return { background: c.bg, borderColor: c.border, color: c.color };
 }
 
 // ---- 新建场景配置弹窗（替代一期 ElMessageBox.prompt 直进工作台） ----
@@ -147,33 +177,52 @@ onMounted(loadData);
   <Page auto-content-height>
     <ElCard>
       <div class="mb-3 flex items-center gap-3">
-        <ElInput v-model="query.keyword" placeholder="场景名称" class="w-50" clearable
+        <ElInput v-model="query.keyword" placeholder="场景名称 / 描述" class="w-60" clearable
                  @keyup.enter="query.page = 1; loadData()" />
+        <ElInput v-model="query.creator" placeholder="创建人" class="w-40" clearable
+                 @keyup.enter="query.page = 1; loadData()" />
+        <ElSelect v-model="query.tag" placeholder="标签" class="w-40" clearable
+                  @change="query.page = 1; loadData()">
+          <ElOption v-for="t in filterTags" :key="t" :label="t" :value="t" />
+        </ElSelect>
         <ElButton type="primary" @click="query.page = 1; loadData()">搜索</ElButton>
+        <ElButton @click="resetFilter">重置</ElButton>
         <div class="flex-1"></div>
         <ElButton type="primary" @click="openCreate">＋ 新建录制场景</ElButton>
       </div>
-      <ElTable :data="rows" v-loading="loading" stripe>
+      <ElTable :data="rows" v-loading="loading">
+        <ElTableColumn type="selection" width="36" />
         <ElTableColumn prop="name" label="场景名称" min-width="200">
           <template #default="{ row }">
-            <span class="cursor-pointer font-semibold" @click="row.status === 'saved' && edit(row)">
+            <span class="cursor-pointer font-semibold text-blue-600 hover:underline"
+                  @click="row.status === 'saved' ? edit(row) : resume(row)">
               {{ row.name }}
             </span>
-            <ElTag v-if="row.status === 'draft'" type="danger" size="small" class="ml-2">
-              <span class="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-red-500"></span>
+            <span v-if="row.status === 'draft'" class="ml-2 inline-flex items-center gap-1 text-xs text-red-500">
+              <span class="mr-0.5 inline-block size-1.5 animate-pulse rounded-full bg-red-500"></span>
               录制中 · 未保存
-            </ElTag>
+            </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="场景用户" min-width="200">
+        <ElTableColumn label="场景用户" min-width="180">
           <template #default="{ row }">
-            <ElTag v-for="u in row.users_config" :key="u.user" size="small" class="mr-1">
+            <span v-for="u in row.users_config" :key="u.user"
+                  class="mr-1 inline-flex h-[22px] items-center gap-1.5 rounded border px-2 text-[11.5px]"
+                  :style="chipStyle(u.user)">
+              <span class="inline-block size-1.5 rounded-full" :style="{ background: chipStyle(u.user).color }"></span>
               {{ u.user }} · {{ u.tag }}
-            </ElTag>
+            </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="sys_create_datetime" label="创建时间" width="170" />
-        <ElTableColumn label="操作" width="240" align="right">
+        <ElTableColumn prop="creator_name" label="创建人" width="100">
+          <template #default="{ row }">{{ row.creator_name || '—' }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="最近更新" width="160">
+          <template #default="{ row }">
+            <span class="text-gray-500">{{ fmtTime(row.sys_update_datetime) }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="操作" width="230" align="right">
           <template #default="{ row }">
             <template v-if="row.status === 'draft'">
               <ElButton size="small" type="primary" @click="resume(row)">继续录制</ElButton>
@@ -182,7 +231,16 @@ onMounted(loadData);
             <template v-else>
               <ElButton size="small" @click="edit(row)">编辑</ElButton>
               <ElButton size="small" @click="doExport(row)">导出步骤</ElButton>
-              <ElButton size="small" type="danger" plain @click="remove(row)">删除</ElButton>
+              <ElDropdown trigger="click">
+                <ElButton size="small" class="ml-3 mr-0">⋯</ElButton>
+                <template #dropdown>
+                  <ElDropdownMenu>
+                    <ElDropdownItem @click="remove(row)">
+                      <span class="text-red-500">删除</span>
+                    </ElDropdownItem>
+                  </ElDropdownMenu>
+                </template>
+              </ElDropdown>
             </template>
           </template>
         </ElTableColumn>
@@ -220,7 +278,7 @@ onMounted(loadData);
             {{ userLetter(i) }}
           </span>
           <ElSelect v-model="u.tag" class="flex-1" placeholder="选择标签（必选）">
-            <ElOption v-for="t in tagOptions" :key="t" :label="t" :value="t" />
+            <ElOption v-for="t in filterTags" :key="t" :label="t" :value="t" />
           </ElSelect>
           <ElButton text type="danger" @click="createForm.users.splice(i, 1)">删除</ElButton>
         </div>

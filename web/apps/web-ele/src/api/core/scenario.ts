@@ -28,6 +28,10 @@ export interface Scenario {
   status: 'draft' | 'saved';
   machines?: null | Record<string, any>;
   steps?: ScenarioStep[];
+  /** 列表行附加字段 */
+  creator_name?: null | string;
+  sys_create_datetime?: null | string;
+  sys_update_datetime?: null | string;
 }
 
 export interface StepIn {
@@ -55,9 +59,11 @@ export function createScenarioApi(data: {
 }
 
 export function getScenarioListApi(params: {
+  creator?: string;
   keyword?: string;
   page: number;
   page_size: number;
+  tag?: string;
 }) {
   return requestClient.get<{ items: Scenario[]; total: number }>(
     '/api/core/scenario',
