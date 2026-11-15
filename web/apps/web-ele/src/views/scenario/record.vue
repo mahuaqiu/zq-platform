@@ -14,7 +14,7 @@ import {
 
 import { debugDeviceActionApi } from '#/api/core/env-machine';
 import {
-  getScenarioDetailApi, insertSnapshotApi, keepaliveApi, stopRecordApi,
+  deleteScenarioApi, getScenarioDetailApi, insertSnapshotApi, keepaliveApi, stopRecordApi,
 } from '#/api/core/scenario';
 import { createNotificationWebSocket } from '#/api/core/websocket';
 import { requestClient } from '#/api/request';
@@ -22,7 +22,7 @@ import { requestClient } from '#/api/request';
 import ScreenDisplay from '../device-debug/components/ScreenDisplay.vue';
 import { useScreenInteraction } from '../device-debug/hooks/useScreenInteraction';
 import { useWebSocket } from '../device-debug/hooks/useWebSocket';
-import { TYPE_NAMES } from './components/scenarioTypes';
+import { typeLabel } from './components/scenarioTypes';
 
 defineOptions({ name: 'ScenarioRecord' });
 
@@ -88,7 +88,7 @@ function switchUser(user: string) {
 // 动作走 debugDeviceActionApi（与 device-debug 页 click/swipe 同通道）；
 // 不用 conn.ws.sendInput —— 那是 WS 实时指针通道，legacy 平台 realtimeInput=false 不可用。
 async function recordLegacyStep(user: string, machineId: string, action: DebugActionParams) {
-  const name = TYPE_NAMES[action.action_type] || action.action_type;
+  const name = typeLabel(action.action_type);
   // ① 操作前画面：失败则该步骤丢失（仅提示不中断页面，动作仍下发保持设备与画面同步）
   let b64: string | undefined;
   try {
@@ -249,7 +249,7 @@ function finishSave() {
   )
     .then(async () => {
       await stopRecordApi(scenarioId, true);
-      ElMessage.success('场景已保存，设备已释放');
+      ElMessage.success('录制已结束，设备已释放。请标注后保存场景');
       router.push(`/scenario/edit/${scenarioId}`);
     })
     .catch(() => {});
@@ -262,6 +262,9 @@ function abandonExit() {
   )
     .then(async () => {
       await stopRecordApi(scenarioId, true);
+      // 设计 §2 状态机：放弃 → 软删，不出现在列表（与列表页 abandon 行为一致）
+      await deleteScenarioApi(scenarioId);
+      ElMessage.success('已放弃本次录制，设备已释放');
       router.push('/scenario/list');
     })
     .catch(() => {});
@@ -410,7 +413,7 @@ onBeforeUnmount(() => {
         <ElTableColumn prop="user" label="用户" width="70" />
         <ElTableColumn label="操作" width="120">
           <template #default="{ row }">
-            <ElTag size="small">{{ TYPE_NAMES[row.action_type] || row.action_type }}</ElTag>
+            <ElTag size="small">{{ typeLabel(row.action_type) }}</ElTag>
           </template>
         </ElTableColumn>
         <ElTableColumn label="内容" min-width="200">

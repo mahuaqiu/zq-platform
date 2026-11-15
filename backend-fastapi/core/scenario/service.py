@@ -88,6 +88,8 @@ class ScenarioService(BaseService):
         scn = await cls.get_by_id(db, scenario_id)
         if not scn:
             raise ValueError("场景不存在")
+        # 行锁串行化步骤全量替换，避免与并发 steps/batch / insert-snapshot 取号交错
+        await cls._lock_scenario_row(db, scenario_id)
         if data.name is not None:
             scn.name = data.name
         if data.description is not None:
@@ -149,6 +151,15 @@ class ScenarioService(BaseService):
     # ---------- 步骤 ----------
 
     @classmethod
+    async def _lock_scenario_row(cls, db: AsyncSession, scenario_id: str) -> None:
+        """取场景行锁（FOR UPDATE）：串行化同场景的步骤写事务，seq 取号互斥。"""
+        await db.execute(
+            select(ScenarioScenario)
+            .where(ScenarioScenario.id == scenario_id, ScenarioScenario.is_deleted == False)  # noqa: E712
+            .with_for_update()
+        )
+
+    @classmethod
     async def _delete_steps(cls, db: AsyncSession, scenario_id: str) -> None:
         await db.execute(sa_delete(ScenarioStep).where(ScenarioStep.scenario_id == scenario_id))
 
@@ -192,7 +203,22 @@ class ScenarioService(BaseService):
 
     @classmethod
     async def add_steps_batch(cls, db: AsyncSession, scenario_id: str, steps: list[StepIn]) -> int:
-        """worker/前端录制回传：追加步骤（seq 顺序递增）。"""
+        """worker/前端录制回传：追加步骤（seq 顺序递增）。
+
+        行锁内读场景并复核录制状态、再按 max+1 取号：并发批次/快照/保存写同一
+        场景时按事务排队，避免 READ COMMITTED 下"先读 max 再插入"产生重复 seq；
+        同时关闭 api 守卫检查与落库之间状态翻转的窗口。
+        """
+        result = await db.execute(
+            select(ScenarioScenario)
+            .where(ScenarioScenario.id == scenario_id, ScenarioScenario.is_deleted == False)  # noqa: E712
+            .with_for_update()
+        )
+        scn = result.scalars().first()
+        if not scn:
+            raise ValueError("场景不存在")
+        if scn.status != "draft" or not scn.recording_session_id:
+            raise ValueError("场景不在录制中")
         start = (await cls._max_seq(db, scenario_id)) + 1
         return await cls._insert_steps(db, scenario_id, steps, start_seq=start)
 
@@ -373,6 +399,8 @@ class ScenarioService(BaseService):
         scn = await cls.get_by_id(db, scenario_id)
         if not scn:
             raise ValueError("场景不存在")
+        # 行锁串行化取号（与 add_steps_batch/save 一致），防止与并发批次产生重复 seq
+        await cls._lock_scenario_row(db, scenario_id)
         machines = scn.machines or {}
         if not machines:
             raise ValueError("场景未占用设备")
@@ -404,6 +432,15 @@ class ScenarioService(BaseService):
         )
         db.add(step)
         await db.commit()
+        # 广播 scenario_step（与 add_steps_batch 一致）：录制工作台操作流随推送自动刷新
+        await ws_manager.broadcast_to_group(
+            f"notifications_user_{scn.sys_creator_id}",
+            {
+                "type": "scenario_step",
+                "message": "插入步骤更新",
+                "data": {"scenario_id": scenario_id, "added": 1},
+            },
+        )
         # 返回值 extra_shots 含全部用户(主截图用户在前)，供前端展示各设备画面
         all_shots = [{"user": main_user, "shot_id": main_shot.id}] + extra
         return {"seq": seq, "extra_shots": all_shots, "errors": errors}

@@ -120,6 +120,13 @@ async def test_save_deletes_removed_and_inserts_new(monkeypatch):
 
 async def test_add_steps_batch_sequential_seq(monkeypatch):
     db = _db()
+    # add_steps_batch 行锁内读场景并复核录制状态，execute 需返回场景桩
+    scn = ScenarioScenario(id="sid", name="s", namespace="Gamma", status="draft",
+                           recording_session_id="rs1")
+    async def fake_execute(stmt, *a, **kw):
+        scalars = type("S", (), {"first": staticmethod(lambda: scn)})()
+        return type("R", (), {"scalars": staticmethod(lambda: scalars)})()
+    db.execute = fake_execute
     async def fake_max_seq(db_, sid): return 3
     monkeypatch.setattr(scenario_service.ScenarioService, "_max_seq", fake_max_seq)
     n = await scenario_service.ScenarioService.add_steps_batch(

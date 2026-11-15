@@ -14,7 +14,7 @@ async def test_insert_snapshot_collects_all_devices(monkeypatch):
         id="sid1", name="s", namespace="Gamma",
         users_config=[{"user": "A", "tag": "web"}, {"user": "B", "tag": "windows"}],
         machines={"A": {"id": "m1"}, "B": {"id": "m2"}},
-        status="draft",
+        status="draft", sys_creator_id="u1",
     )
     async def fake_get(db_, sid): return scn
     monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
@@ -34,9 +34,46 @@ async def test_insert_snapshot_collects_all_devices(monkeypatch):
         scenario_service.ScenarioService, "_capture_machine_shot",
         AsyncMock(side_effect=lambda db_, mid: shots_by_machine[mid]),
     )
+    broadcast = AsyncMock()
+    monkeypatch.setattr(scenario_service.ws_manager, "broadcast_to_group", broadcast)
     result = await scenario_service.ScenarioService.insert_snapshot(db, "sid1")
     assert result["seq"] == 8
     assert {e["user"] for e in result["extra_shots"]} == {"A", "B"}
     step = db.add.call_args[0][0]
     assert step.action_type == "screenshot"
     assert step.source == "manual"
+
+
+async def test_insert_snapshot_broadcasts_scenario_step(monkeypatch):
+    """插入快照落库后广播 scenario_step：录制工作台操作流随推送自动刷新。"""
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.commit = AsyncMock()
+    scn = ScenarioScenario(
+        id="sid1", name="s", namespace="Gamma",
+        users_config=[{"user": "A", "tag": "web"}],
+        machines={"A": {"id": "m1"}},
+        status="draft", sys_creator_id="u1",
+    )
+    async def fake_get(db_, sid): return scn
+    monkeypatch.setattr(scenario_service.ScenarioService, "get_by_id", fake_get)
+    async def fake_max(db_, sid): return 0
+    monkeypatch.setattr(scenario_service.ScenarioService, "_max_seq", fake_max)
+    async def fake_shot(db_, sid, b64, user):
+        return type("Shot", (), {"id": "shot_A"})()
+    monkeypatch.setattr("core.scenario.shot_store.save_screenshot", fake_shot)
+    monkeypatch.setattr(
+        scenario_service.ScenarioService, "_capture_machine_shot",
+        AsyncMock(return_value="ZmFrZQ=="),
+    )
+    broadcast = AsyncMock()
+    monkeypatch.setattr(scenario_service.ws_manager, "broadcast_to_group", broadcast)
+
+    await scenario_service.ScenarioService.insert_snapshot(db, "sid1")
+
+    assert broadcast.await_count == 1
+    group, message = broadcast.await_args.args
+    assert group == "notifications_user_u1"
+    assert message["type"] == "scenario_step"
+    assert message["data"]["scenario_id"] == "sid1"
+    assert message["data"]["added"] == 1
