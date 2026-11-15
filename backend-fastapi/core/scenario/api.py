@@ -19,8 +19,12 @@ from core.env_machine.model import EnvMachine
 from core.scenario import exporter as scenario_exporter
 from core.scenario import ocr_proxy as scenario_ocr_proxy
 from core.scenario import service as scenario_service
+from core.scenario.atom_service import AtomActionService
 from core.scenario.model import ScenarioScreenshot
 from core.scenario.schema import (
+    AtomImportRequest,
+    AtomMoveRequest,
+    AtomUpdateRequest,
     KeepaliveResponse,
     RecordStartResponse,
     RecordStopRequest,
@@ -71,6 +75,45 @@ async def tag_options(namespace: str, db: AsyncSession = Depends(get_db)):
     for (mark,) in result:
         tags.update(t.strip() for t in mark.split(",") if t.strip())
     return sorted(tags)
+
+
+@router.get("/action-atom", summary="原子方法分组列表")
+async def get_action_atom(db: AsyncSession = Depends(get_db)):
+    return {"groups": await AtomActionService.list_grouped(db)}
+
+
+@router.post("/action-atom/import", summary="导入 AW YAML(唯一批量写入口)")
+async def import_action_atom(body: AtomImportRequest, db: AsyncSession = Depends(get_db)):
+    try:
+        return await AtomActionService.import_yaml(db, body.yaml_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.put("/action-atom/{code}", summary="原子方法轻量管理(改名/启停/描述)")
+async def update_action_atom(
+    code: str, body: AtomUpdateRequest, db: AsyncSession = Depends(get_db)
+):
+    row = await AtomActionService.update_atom(
+        db, code, name=body.name, enabled=body.enabled, description=body.description)
+    if not row:
+        raise HTTPException(status_code=404, detail="原子方法不存在")
+    return {"code": row.code, "name": row.name, "enabled": row.enabled,
+            "description": row.description, "source": row.source}
+
+
+@router.post("/action-atom/{code}/move", summary="原子方法上移/下移")
+async def move_action_atom(
+    code: str, body: AtomMoveRequest, db: AsyncSession = Depends(get_db)
+):
+    if body.dir not in (-1, 1):
+        raise HTTPException(status_code=400, detail="dir 只能为 -1 或 1")
+    return {"moved": bool(await AtomActionService.move_atom(db, code, body.dir))}
+
+
+@router.delete("/action-atom/{code}", summary="删除原子方法(软删)")
+async def delete_action_atom(code: str, db: AsyncSession = Depends(get_db)):
+    return {"deleted": bool(await AtomActionService.delete_atom(db, code))}
 
 
 @router.get("/{scenario_id}", summary="场景详情(含步骤)")
@@ -145,7 +188,12 @@ async def add_steps_batch(
     # 状态守卫：仅录制中的 draft 场景可追加步骤，防止 saved 场景被 worker 残留会话写入幽灵步骤。
     if scn.status != "draft" or not scn.recording_session_id:
         raise HTTPException(status_code=409, detail="场景不在录制中")
-    added = await scenario_service.ScenarioService.add_steps_batch(db, scenario_id, steps)
+    try:
+        added = await scenario_service.ScenarioService.add_steps_batch(db, scenario_id, steps)
+    except ValueError as exc:
+        # 行锁内复核失败（守卫检查后场景被保存/放弃/删除）
+        msg = str(exc)
+        raise HTTPException(status_code=404 if "不存在" in msg else 409, detail=msg) from exc
     await manager.broadcast_to_group(
         f"notifications_user_{scn.sys_creator_id}",
         {
@@ -200,7 +248,9 @@ async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
     steps = detail["steps"]
     tag_by_user = {u["user"]: u["tag"] for u in detail["users_config"]}
     detail["_tag_by_user"] = tag_by_user
-    md = scenario_exporter.render_markdown(detail, steps)
+    # 类型名随原子方法库更新（导入联动），缺失回退内置映射
+    type_names = await AtomActionService.load_type_names(db)
+    md = scenario_exporter.render_markdown(detail, steps, type_names=type_names)
     files: dict[str, bytes] = {}
     for s in steps:
         if s.get("enabled") and s.get("screenshot_url"):
@@ -213,9 +263,10 @@ async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
             except OSError:
                 # 文件缺失/无权限等：跳过该截图，不阻断导出
                 pass
-    data = scenario_exporter.build_zip(md, files)
     # Content-Disposition 头值会被 Starlette 以 latin-1 编码，中文场景名必须走 RFC 5987 双表达
     safe_name = re.sub(r'[\\/"\x00-\x1f]', "_", detail["name"] or "scenario")
+    # 导出契约 §6：zip 内 md 成员名为 {场景名}.md（与下载文件名同源，SKILL 解析约定）
+    data = scenario_exporter.build_zip(md, files, md_name=f"{safe_name}.md")
     ascii_fallback = safe_name.encode("ascii", "ignore").decode() or "scenario"
     encoded = quote(safe_name)
     return StreamingResponse(

@@ -53,3 +53,28 @@ class ScenarioScreenshot(BaseModel):
     width = Column(Integer, nullable=True)
     height = Column(Integer, nullable=True)
     ocr_result = Column(JSON, nullable=True, comment="懒加载 OCR 结果 [{text,bbox,center}]")
+
+
+class ScenarioActionAtom(BaseModel):
+    """原子方法（AW）清单：YAML 导入为唯一批量写入口。
+
+    category 对应导入 YAML 的 groups[].key；category_label/group_order 冗余组定义，
+    展示顺序 = group_order → 组内 sort。verify=true 的方法拖到卡片上转 verify 步骤。
+    """
+    __tablename__ = "scenario_action_atom"
+
+    code = Column(String(50), nullable=False, comment="与 worker action_type 对齐")
+    name = Column(String(50), nullable=False, comment="中文名")
+    category = Column(String(30), nullable=False, comment="分组 key")
+    category_label = Column(String(30), nullable=False, default="", comment="分组显示名(导入冗余)")
+    group_order = Column(Integer, nullable=False, default=99, comment="分组展示顺序")
+    verify = Column(Boolean, nullable=False, default=False, comment="验证类(拖到卡片转 verify)")
+    description = Column(Text, nullable=True, comment="一句话描述")
+    params_schema = Column(JSON, nullable=True, comment="参数定义 [{key,label,type,required,options}]")
+    enabled = Column(Boolean, nullable=False, default=True, comment="启用(面板/弹窗过滤)")
+    source = Column(String(10), nullable=False, default="import", comment="import|manual")
+
+    __table_args__ = (
+        Index("ux_action_atom_code", "code", unique=True),
+        Index("ix_action_atom_cat", "category", "sort"),
+    )

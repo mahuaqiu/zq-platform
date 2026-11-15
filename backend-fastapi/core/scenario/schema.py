@@ -88,3 +88,17 @@ class KeepaliveResponse(BaseModel):
 
 class RecordStopRequest(BaseModel):
     release: bool = True
+
+
+class AtomImportRequest(BaseModel):
+    yaml_text: str = Field(..., min_length=1, description="AW YAML 文本")
+
+
+class AtomUpdateRequest(BaseModel):
+    name: Optional[str] = Field(None, max_length=50)
+    enabled: Optional[bool] = None
+    description: Optional[str] = None
+
+
+class AtomMoveRequest(BaseModel):
+    dir: int = Field(..., description="-1 上移 / 1 下移")

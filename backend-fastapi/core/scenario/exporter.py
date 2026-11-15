@@ -16,7 +16,9 @@ TYPE_NAMES = {
 }
 
 
-def render_markdown(scn: dict, steps: list[dict]) -> str:
+def render_markdown(scn: dict, steps: list[dict], type_names: dict | None = None) -> str:
+    """渲染导出 md。type_names 为原子方法库的 code→中文名（导入联动），缺失回退内置映射。"""
+    names = {**TYPE_NAMES, **(type_names or {})}
     enabled = [s for s in steps if s.get("enabled")]
     disabled_count = len(steps) - len(enabled)
     users = ", ".join(f"user{u['user']}={u['tag']}" for u in scn.get("users_config", []))
@@ -33,7 +35,7 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
     ]
     for s in enabled:
         params = s.get("action_params") or {}
-        type_name = TYPE_NAMES.get(s["action_type"], s["action_type"])
+        type_name = names.get(s["action_type"], s["action_type"])
         src = "（手动插入）" if s.get("source") == "manual" else ""
         lines.append("")
         lines.append(f"## STEP {s['seq']} [user{s['user']}·{tag_by_user.get(s['user'], '')}] {type_name}{src}")
@@ -66,10 +68,11 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_zip(md_text: str, files: dict[str, bytes]) -> bytes:
+def build_zip(md_text: str, files: dict[str, bytes], md_name: str) -> bytes:
+    """打包导出 zip（契约 §6：md 成员名为 {场景名}.md，SKILL 解析约定）。"""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("steps.md", md_text)
+        zf.writestr(md_name, md_text)
         for name, data in files.items():
             zf.writestr(name, data)
     return buf.getvalue()

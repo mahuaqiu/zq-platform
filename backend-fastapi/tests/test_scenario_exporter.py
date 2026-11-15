@@ -102,10 +102,12 @@ def test_render_markdown_plain_step_note_field_unchanged():
 
 
 def test_build_zip_contains_md_and_shots():
-    data = build_zip("# t", {"screenshots/step1.jpg": b"img"})
+    """导出契约 §6：zip 内 md 成员名为 {场景名}.md（SKILL 解析约定），不再用 steps.md。"""
+    data = build_zip("# t", {"screenshots/step1.jpg": b"img"}, md_name="会议等候室.md")
     zf = zipfile.ZipFile(io.BytesIO(data))
     names = zf.namelist()
-    assert "steps.md" in names
+    assert "会议等候室.md" in names
+    assert "steps.md" not in names
     assert "screenshots/step1.jpg" in names
 
 
@@ -139,7 +141,12 @@ async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
         return detail
 
     monkeypatch.setattr(scenario_api.scenario_service.ScenarioService, "get_detail", fake_get_detail)
-    resp = await scenario_api.export_scenario("sid1", db=AsyncMock())
+    # 导出联动原子方法库：db 桩给确定的空结果（load_type_names → {} 回退内置映射）
+    async def fake_execute(stmt, *a, **kw):
+        return type("R", (), {"scalars": staticmethod(lambda: iter(()))})()
+    db_stub = AsyncMock()
+    db_stub.execute = fake_execute
+    resp = await scenario_api.export_scenario("sid1", db=db_stub)
     assert isinstance(resp, StreamingResponse)
 
     disp = resp.headers["Content-Disposition"]
@@ -150,12 +157,25 @@ async def test_export_endpoint_chinese_name_latin1_safe(monkeypatch, tmp_path):
     # 真正的回归锁定：header 值必须可被 Starlette latin-1 编码而不抛 UnicodeEncodeError
     disp.encode("latin-1")
 
-    # zip 内容：截图真实读回，zip 成员统一 screenshots/step{seq}.jpg
+    # zip 内容：截图真实读回，zip 成员统一 screenshots/step{seq}.jpg；md 成员为 {场景名}.md
     body = b"".join([chunk async for chunk in resp.body_iterator])
     zf = zipfile.ZipFile(io.BytesIO(body))
     assert "screenshots/step1.jpg" in zf.namelist()
     assert "screenshots/step1.png" not in zf.namelist()
     assert zf.read("screenshots/step1.jpg") == b"\xff\xd8\xff\xe0jpeg-bytes"
-    # md 引用与 zip 成员一致
-    md = zf.read("steps.md").decode("utf-8")
+    # md 成员与 Content-Disposition 的场景名一致（spec §6：{场景名}.md）
+    assert "会议等候室功能.md" in zf.namelist()
+    assert "steps.md" not in zf.namelist()
+    md = zf.read("会议等候室功能.md").decode("utf-8")
     assert "- 截图: screenshots/step1.jpg" in md
+
+
+def test_render_markdown_uses_imported_type_names():
+    """导出类型名随原子方法库更新：自定义 type_names 覆盖内置映射，缺失回退 code。"""
+    steps = [{"seq": 1, "user": "A", "source": "recorded", "action_type": "ocr_click",
+              "action_params": {"target": "快速会议"}, "enabled": True, "screenshot_url": None}]
+    md = render_markdown(SCN, steps, type_names={"ocr_click": "点击OCR文字(新)"})
+    assert "## STEP 1 [userA·web] 点击OCR文字(新)" in md
+    md2 = render_markdown(SCN, [{**steps[0], "action_type": "brand_new_aw"}],
+                          type_names={"ocr_click": "点击OCR文字(新)"})
+    assert "brand_new_aw" in md2  # 查不到回退 code 原文
