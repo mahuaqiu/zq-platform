@@ -128,6 +128,13 @@ function moveStep(s: ScenarioStep, dir: -1 | 1) {
   if (moved) steps.value.splice(to, 0, moved);
 }
 
+// 打开抽屉时先入撤销栈，使 Ctrl+Z 能回到打开前状态（抽屉内多次编辑共享一个撤销步）
+function openDrawer(sid: string) {
+  if (drawerSid.value === sid) return;
+  pushHist();
+  drawerSid.value = sid;
+}
+
 function openShot(url?: null | string) {
   if (url) window.open(url, '_blank');
 }
@@ -138,18 +145,28 @@ async function removeStep(s: ScenarioStep) {
   if (drawerSid.value === s.id) drawerSid.value = null;
 }
 
+const saving = ref(false);
+
 async function save() {
-  // 编辑器保存：回传步骤 id + 元数据，screenshot_b64 不传 —— 后端按 id 就地更新保留已有截图
-  const payload: StepIn[] = steps.value.map((s) => ({
-    id: s.id, seq: s.seq, user: s.user, source: s.source,
-    action_type: s.action_type, action_params: s.action_params || {},
-    screenshot_b64: null, extra_shots_b64: undefined,
-    enabled: s.enabled, note: s.note ?? undefined,
-  }));
-  await saveScenarioApi(scenarioId, {
-    name: scenario.value?.name, steps: payload,
-  });
-  ElMessage.success('场景已保存');
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    // 编辑器保存：回传步骤 id + 元数据，screenshot_b64 不传 —— 后端按 id 就地更新保留已有截图
+    const payload: StepIn[] = steps.value.map((s) => ({
+      id: s.id, seq: s.seq, user: s.user, source: s.source,
+      action_type: s.action_type, action_params: s.action_params || {},
+      screenshot_b64: null, extra_shots_b64: undefined,
+      enabled: s.enabled, note: s.note ?? undefined,
+    }));
+    await saveScenarioApi(scenarioId, {
+      name: scenario.value?.name, steps: payload,
+    });
+    ElMessage.success('场景已保存');
+  } catch {
+    ElMessage.error('保存失败');
+  } finally {
+    saving.value = false;
+  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -179,8 +196,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
           {{ u.user }} · {{ u.tag }}
         </ElTag>
         <div class="flex-1"></div>
+        <ElButton @click="ElMessage.info('插入 AW 将在二期提供')">插入AW</ElButton>
         <ElButton @click="undo">撤销</ElButton>
-        <ElButton type="primary" @click="save">保存</ElButton>
+        <ElButton type="primary" :loading="saving" @click="save">保存</ElButton>
       </div>
     </ElCard>
 
@@ -221,7 +239,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
         <div v-for="s in visibleSteps" :key="s.id"
              class="relative my-2 cursor-pointer"
              :class="[sideOf(s.user), s.enabled ? '' : 'opacity-50']"
-             @click="drawerSid = s.id">
+             @click="openDrawer(s.id)">
           <span class="absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] bg-white"
                 :class="s.source === 'manual' ? 'rounded-sm' : ''"
                 :style="{ left: `calc(50% + ${offByUser[s.user]}px)`, borderColor: USER_COLORS[s.user] }"></span>
@@ -251,6 +269,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
     </ElCard>
 
     <StepDrawer v-if="drawerSid" :step="steps.find((s) => s.id === drawerSid)!"
-                @close="drawerSid = null" @changed="pushHist()" />
+                @close="drawerSid = null" />
   </Page>
 </template>

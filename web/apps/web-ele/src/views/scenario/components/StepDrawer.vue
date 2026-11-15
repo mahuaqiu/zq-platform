@@ -20,6 +20,11 @@ const TYPE_NAMES: Record<string, string> = {
 };
 
 const title = computed(() => TYPE_NAMES[props.step.action_type] || props.step.action_type);
+function saveParams() {
+  // 写回 prop 对象（与 note/action_type 直接改 prop 风格一致），否则编辑只留在本地副本
+  props.step.action_params = { ...params.value };
+  emit('changed');
+}
 function saveNote() {
   props.step.note = note.value;
   emit('changed');
@@ -47,11 +52,11 @@ function saveNote() {
       </div>
       <div v-if="params.target !== undefined" class="mb-4">
         <div class="mb-1 text-sm text-gray-500">目标文字</div>
-        <ElInput v-model="params.target" @change="emit('changed')" />
+        <ElInput v-model="params.target" @change="saveParams" />
       </div>
       <div v-if="params.value !== undefined" class="mb-4">
         <div class="mb-1 text-sm text-gray-500">内容</div>
-        <ElInput v-model="params.value" type="textarea" :rows="2" @change="emit('changed')" />
+        <ElInput v-model="params.value" type="textarea" :rows="2" @change="saveParams" />
       </div>
       <div class="mb-4">
         <div class="mb-1 text-sm text-gray-500">备注</div>
