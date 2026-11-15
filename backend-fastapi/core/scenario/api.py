@@ -10,6 +10,9 @@ from app.database import get_db
 from core.env_machine.model import EnvMachine
 from core.scenario import service as scenario_service
 from core.scenario.schema import (
+    KeepaliveResponse,
+    RecordStartResponse,
+    RecordStopRequest,
     ScenarioCreateRequest,
     ScenarioDetailResponse,
     ScenarioListItem,
@@ -100,3 +103,30 @@ async def add_steps_batch(
         },
     )
     return {"added": added}
+
+
+@router.post("/{scenario_id}/record/start", response_model=RecordStartResponse, summary="开始录制(分配设备+通知worker)")
+async def start_record(
+    scenario_id: str,
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id),
+):
+    try:
+        return await scenario_service.ScenarioService.start_record(db, scenario_id, user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/{scenario_id}/record/stop", summary="结束录制(通知worker+可选释放)")
+async def stop_record(
+    scenario_id: str,
+    data: RecordStopRequest,
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user_id),
+):
+    return await scenario_service.ScenarioService.stop_record(db, scenario_id, data.release, user_id)
+
+
+@router.post("/{scenario_id}/keepalive", response_model=KeepaliveResponse, summary="录制心跳(30分钟上限)")
+async def record_keepalive(scenario_id: str, db: AsyncSession = Depends(get_db)):
+    return await scenario_service.ScenarioService.keepalive(db, scenario_id)

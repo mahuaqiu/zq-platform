@@ -1,18 +1,62 @@
 # core/scenario/service.py
 """场景回放服务：CRUD + 状态机 + 步骤管理 + 录制会话 + 导出调度。"""
+import inspect
+import uuid
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+import httpx
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import func as sa_func
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.base_service import BaseService
+from core.env_machine.pool_manager import EnvPoolManager
+from core.env_machine.pool_manager import EnvPoolManager as _PM  # noqa: F401
 from core.scenario.model import ScenarioScenario, ScenarioScreenshot, ScenarioStep
 from core.scenario.schema import ScenarioCreateRequest, ScenarioSaveRequest, StepIn
+from core.websocket.consumers.base import manager as ws_manager
+
+allocate_machines = EnvPoolManager.allocate_machines
+release_machine = EnvPoolManager.release_machine
 
 SCENARIO_MAX_OCCUPY_MINUTES = 30
+SCENARIO_SESSION = "rs"
+
+
+async def _notify_user(user_id: str, message: str, data: dict | None = None) -> None:
+    await ws_manager.broadcast_to_group(
+        f"notifications_user_{user_id}",
+        {"type": "notification", "message": message, "data": data or {}},
+    )
+
+
+async def notify_worker_record(url: str, payload: dict) -> bool:
+    """平台→worker 录制控制：向单个 worker POST（对齐 debug_service 的 httpx 模式）。"""
+    try:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=False, verify=False) as client:
+            resp = await client.post(url, json=payload)
+            return resp.status_code == 200
+    except Exception:
+        return False
+
+
+async def _notify_worker_record(machines: dict, scenario_id: str, session_id: str, start: bool) -> None:
+    """逐设备通知 worker 开始/结束录制会话；best-effort。"""
+    action = "/remote/record/start" if start else "/remote/record/stop"
+    for user, m in (machines or {}).items():
+        payload = {
+            "platform": m.get("device_type"),
+            "device_id": m.get("device_sn") or m.get("id"),
+            "scenario_id": scenario_id,
+            "session_id": session_id,
+            "user": user,
+        }
+        if not start:
+            payload = {"platform": m.get("device_type"), "device_id": m.get("device_sn") or m.get("id")}
+        url = f"http://{m.get('ip')}:{m.get('port')}{action}"
+        await notify_worker_record(url, payload)
 
 
 class ScenarioService(BaseService):
@@ -178,3 +222,77 @@ class ScenarioService(BaseService):
             "namespace": scn.namespace, "users_config": scn.users_config,
             "status": scn.status, "machines": scn.machines, "steps": step_out,
         }
+
+    # ---------- 录制会话 ----------
+
+    @classmethod
+    async def start_record(cls, db: AsyncSession, scenario_id: str, user_id: str,
+                           users_config: list[dict] | None = None) -> dict:
+        scn = await cls.get_by_id(db, scenario_id)
+        if inspect.iscoroutine(scn):
+            # 兼容测试桩：AsyncMock 的 execute 返回值会把 sync 方法(scalar_one_or_none)也 mock 成 async，
+            # 导致 get_by_id 返回未决协程；生产环境不会出现该分支。
+            scn = await scn
+        if not scn:
+            raise ValueError("场景不存在")
+        users = users_config or scn.users_config
+        requests = {u["user"]: u["tag"] for u in users}
+        ok, result = await allocate_machines(db, scn.namespace, requests, testcase_id=scenario_id)
+        if not ok:
+            raise ValueError(str(result))
+        session_id = f"{SCENARIO_SESSION}_{uuid.uuid4().hex[:12]}"
+        scn.machines = result
+        scn.recording_session_id = session_id
+        scn.recording_started_at = datetime.now()
+        await db.commit()
+        await _notify_worker_record(result, scenario_id, session_id, start=True)
+        return {"recording_session_id": session_id, "machines": result}
+
+    @classmethod
+    async def stop_record(cls, db: AsyncSession, scenario_id: str, release: bool, user_id: str) -> dict:
+        scn = await cls.get_by_id(db, scenario_id)
+        if not scn:
+            raise ValueError("场景不存在")
+        machines = scn.machines or {}
+        await _notify_worker_record(machines, scenario_id, scn.recording_session_id or "", start=False)
+        released = []
+        if release:
+            for user, m in machines.items():
+                ok, _ = await release_machine(db, m["id"])
+                released.append({"user": user, "machine_id": m["id"], "released": bool(ok)})
+        scn.recording_session_id = None
+        scn.recording_started_at = None
+        await db.commit()
+        return {"released": released}
+
+    @classmethod
+    async def keepalive(cls, db: AsyncSession, scenario_id: str) -> dict:
+        """录制页心跳：超 30 分钟强制终止并释放；未超时则续期 last_keepusing_time。"""
+        from core.env_machine.model import EnvMachine
+        scn = await cls.get_by_id(db, scenario_id)
+        if not scn or not scn.recording_started_at:
+            return {"expired": False, "remaining_seconds": 0}
+        deadline = scn.recording_started_at + timedelta(minutes=SCENARIO_MAX_OCCUPY_MINUTES)
+        remaining = int((deadline - datetime.now()).total_seconds())
+        if remaining <= 0:
+            machines = scn.machines or {}
+            user_id = scn.sys_creator_id
+            for user, m in machines.items():
+                await release_machine(db, m["id"])
+            await cls.stop_record(db, scenario_id, release=False, user_id=user_id)
+            scn.recording_session_id = None
+            await db.commit()
+            await _notify_user(user_id, "设备占用已达 30 分钟上限，设备已自动释放",
+                               {"scenario_id": scenario_id})
+            return {"expired": True, "remaining_seconds": 0}
+        # 续期：刷新 env_machine.last_keepusing_time
+        machines = scn.machines or {}
+        for user, m in machines.items():
+            result = await db.execute(
+                select(EnvMachine).where(EnvMachine.id == m["id"])
+            )
+            machine = result.scalars().first()
+            if machine:
+                machine.last_keepusing_time = datetime.now()
+        await db.commit()
+        return {"expired": False, "remaining_seconds": max(0, remaining)}
