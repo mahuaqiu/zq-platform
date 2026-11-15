@@ -2,6 +2,7 @@
 """导出：Markdown 固定模板 + zip(md + screenshots/)。"""
 import io
 import zipfile
+from datetime import datetime
 
 TYPE_NAMES = {
     "ocr_click": "点击OCR文字", "ocr_input": "OCR输入", "input": "直接输入",
@@ -28,6 +29,7 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
         f"- 用户: {users}",
         f"- 步骤: {len(steps)}（启用 {len(enabled)}，已禁用 {disabled_count} 不导出）",
         f"- 验证点: {verify_count}",
+        f"- 导出时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
     ]
     for s in enabled:
         params = s.get("action_params") or {}

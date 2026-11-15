@@ -198,7 +198,7 @@ OCR：编辑器打开步骤时按需调 `/ocr/{shot_id}`；平台**直调** OCR 
 - 命令: {value}                 # cmd_exec（@tools/ 占位符保留）
 - 匹配: {match_mode} · 超时 {timeout}ms   # 仅 action_params 含 match_mode 时渲染
 - 备注: {params.text}           # note（备注）类型步骤的内容行；普通步骤的 note 字段同用此行标签
-- 截图: screenshots/step{seq}.png
+- 截图: screenshots/step{seq}.jpg
 - 验证点: {sub}「{target}」{timeout}s   # 可多行
 - 备注: {note}
 ```

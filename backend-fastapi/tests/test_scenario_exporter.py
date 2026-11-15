@@ -43,6 +43,8 @@ def test_render_markdown_filters_disabled_and_has_fixed_fields():
     assert ".png" not in md
     assert "STEP 2" not in md  # 禁用步骤不导出
     assert "- 验证点: ocr_wait「等候室」5s" in md
+    # 导出契约冻结：头部固定字段含导出时间
+    assert "- 导出时间: " in md
 
 
 def test_render_markdown_match_mode_line_contract():

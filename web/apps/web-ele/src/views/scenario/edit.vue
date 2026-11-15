@@ -261,6 +261,8 @@ async function save() {
     scenario.value = await getScenarioDetailApi(scenarioId);
     steps.value = scenario.value?.steps || [];
     history.value = [];
+    // 抽屉若开在 tmp 步骤上，回读后该 id 已不存在，必须先关避免取值崩溃
+    if (drawerSid.value && !steps.value.find((s) => s.id === drawerSid.value)) drawerSid.value = null;
     ElMessage.success('场景已保存');
   } catch {
     ElMessage.error('保存失败');
