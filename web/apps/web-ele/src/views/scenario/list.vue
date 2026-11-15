@@ -6,6 +6,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
+import { useAccessStore } from '@vben/stores';
 
 import {
   ElButton, ElCard, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable,
@@ -13,9 +14,11 @@ import {
 } from 'element-plus';
 
 import {
-  createScenarioApi, deleteScenarioApi, getScenarioListApi, startRecordApi,
+  createScenarioApi, deleteScenarioApi, exportScenarioUrl, getScenarioListApi, startRecordApi,
   stopRecordApi,
 } from '#/api/core/scenario';
+
+defineOptions({ name: 'ScenarioList' });
 
 const router = useRouter();
 const loading = ref(false);
@@ -53,12 +56,15 @@ async function resume(row: Scenario) {
   router.push(`/scenario/record/${row.id}`);
 }
 
-async function abandon(row: Scenario) {
-  await ElMessageBox.confirm(`「${row.name}」尚未保存，放弃后将从列表移除。`, '放弃本次录制？', { type: 'warning' });
-  await stopRecordApi(row.id, true);
-  await deleteScenarioApi(row.id);
-  ElMessage.success('已放弃本次录制，设备已释放');
-  loadData();
+function abandon(row: Scenario) {
+  ElMessageBox.confirm(`「${row.name}」尚未保存，放弃后将从列表移除。`, '放弃本次录制？', { type: 'warning' })
+    .then(async () => {
+      await stopRecordApi(row.id, true);
+      await deleteScenarioApi(row.id);
+      ElMessage.success('已放弃本次录制，设备已释放');
+      loadData();
+    })
+    .catch(() => {});
 }
 
 function edit(row: Scenario) {
@@ -66,14 +72,19 @@ function edit(row: Scenario) {
 }
 
 function doExport(row: Scenario) {
-  window.open(`/api/core/scenario/${row.id}/export`, '_blank');
+  // 浏览器原生下载无法带 Authorization Header，走 ?token= 鉴权
+  // （后端白名单见 backend-fastapi/utils/auth_middleware.py QUERY_TOKEN_ALLOWED_PATTERNS）
+  window.open(exportScenarioUrl(row.id) + '?token=' + (useAccessStore().accessToken ?? ''));
 }
 
-async function remove(row: Scenario) {
-  await ElMessageBox.confirm(`确定删除「${row.name}」吗？`, '删除场景', { type: 'warning' });
-  await deleteScenarioApi(row.id);
-  ElMessage.success('已删除');
-  loadData();
+function remove(row: Scenario) {
+  ElMessageBox.confirm(`确定删除「${row.name}」吗？`, '删除场景', { type: 'warning' })
+    .then(async () => {
+      await deleteScenarioApi(row.id);
+      ElMessage.success('已删除');
+      loadData();
+    })
+    .catch(() => {});
 }
 
 onMounted(loadData);
