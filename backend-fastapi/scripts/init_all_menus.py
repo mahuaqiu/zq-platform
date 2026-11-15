@@ -248,6 +248,29 @@ ALL_MENUS = [
         "parent_id": "system-root",
         "order": 7,
     },
+
+    # ==================== 场景回放（一级菜单）====================
+    {
+        "id": "scenario-root",
+        "name": "Scenario",
+        "title": "场景回放",
+        "path": "/scenario",
+        "type": "catalog",
+        "icon": "ep:video-camera",
+        "order": 6,
+        "parent_id": None,
+    },
+    {
+        "id": "scenario-list",
+        "name": "ScenarioList",
+        "title": "场景列表",
+        "path": "/scenario/list",
+        "type": "menu",
+        "component": "/views/scenario/list",
+        "parent_id": "scenario-root",
+        "order": 1,
+        "keepAlive": True,
+    },
 ]
 
 
@@ -334,6 +357,8 @@ async def clear_and_init_menus():
         print("    - 登录日志")
         print("    - 权限管理")
         print("    - 配置中心")
+        print("  场景回放 (order=6)")
+        print("    - 场景列表")
         print("请刷新前端页面查看。")
         print("=" * 50)
 
