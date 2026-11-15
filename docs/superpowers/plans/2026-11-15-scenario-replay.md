@@ -163,7 +163,7 @@ def upgrade():
         sa.Column("recording_session_id", sa.String(50), nullable=True),
         sa.Column("recording_started_at", sa.DateTime(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -183,10 +183,10 @@ def upgrade():
         sa.Column("action_params", sa.JSON(), nullable=False),
         sa.Column("screenshot_id", sa.String(50), nullable=True),
         sa.Column("extra_shots", sa.JSON(), nullable=True),
-        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -203,7 +203,7 @@ def upgrade():
         sa.Column("height", sa.Integer(), nullable=True),
         sa.Column("ocr_result", sa.JSON(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -1631,11 +1631,8 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
     enabled = [s for s in steps if s.get("enabled")]
     disabled_count = len(steps) - len(enabled)
     users = ", ".join(f"user{u['user']}={u['tag']}" for u in scn.get("users_config", []))
-    verify_count = sum(
-        1 for s in enabled
-        for _ in ((s.get("action_params") or {}).get("verify") if s["action_type"] == "verify"
-                  else s.get("verify") or [])
-    )
+    tag_by_user = scn.get("_tag_by_user") or {}
+    verify_count = sum(1 for s in enabled if s["action_type"] == "verify")
     lines = [
         f"# 场景：{scn['name']}",
         f"- 设备池: {scn['namespace']}",
@@ -1648,7 +1645,7 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
         type_name = TYPE_NAMES.get(s["action_type"], s["action_type"])
         src = "（手动插入）" if s.get("source") == "manual" else ""
         lines.append("")
-        lines.append(f"## STEP {s['seq']} [user{s['user']}·{(scn['_tag_by_user'] or {}).get(s['user'], '')}] {type_name}{src}")
+        lines.append(f"## STEP {s['seq']} [user{s['user']}·{tag_by_user.get(s['user'], '')}] {type_name}{src}")
         lines.append(f"- 动作: {s['action_type']}")
         if params.get("target"):
             lines.append(f"- 目标文字: {params['target']}")
@@ -1658,8 +1655,10 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
             lines.append(f"- 超时: {params['timeout']}ms")
         if s.get("screenshot_url"):
             lines.append(f"- 截图: screenshots/step{s['seq']}.png")
-        for v in (s.get("verify") or []):
-            lines.append(f"- 验证点: {v['sub']}「{v['target']}」{v.get('timeout', '')}s")
+        if s["action_type"] == "verify":
+            lines.append(
+                f"- 验证点: {params.get('sub', '')}「{params.get('target', '')}」{params.get('timeout', '')}s"
+            )
         if s.get("note"):
             lines.append(f"- 备注: {s['note']}")
     return "\n".join(lines) + "\n"
