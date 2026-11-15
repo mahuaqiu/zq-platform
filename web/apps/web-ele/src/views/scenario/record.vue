@@ -1,0 +1,315 @@
+<!-- apps/web-ele/src/views/scenario/record.vue -->
+<script setup lang="ts">
+import type { Scenario, ScenarioStep } from '#/api/core/scenario';
+
+import { computed, markRaw, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+
+import { Page } from '@vben/common-ui';
+
+import {
+  ElButton, ElCard, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTag,
+} from 'element-plus';
+
+import { debugDeviceActionApi } from '#/api/core/env-machine';
+import {
+  getScenarioDetailApi, insertSnapshotApi, keepaliveApi, stopRecordApi,
+} from '#/api/core/scenario';
+import { createNotificationWebSocket } from '#/api/core/websocket';
+import { requestClient } from '#/api/request';
+
+import ScreenDisplay from '../device-debug/components/ScreenDisplay.vue';
+import { useScreenInteraction } from '../device-debug/hooks/useScreenInteraction';
+import { useWebSocket } from '../device-debug/hooks/useWebSocket';
+
+defineOptions({ name: 'ScenarioRecord' });
+
+const route = useRoute();
+const router = useRouter();
+const scenarioId = route.params.id as string;
+
+const scenario = ref<Scenario | null>(null);
+const activeUser = ref('A');
+const remainingSeconds = ref(30 * 60);
+const recSeconds = ref(0);
+const steps = ref<ScenarioStep[]>([]);
+const wsNotif = ref<ReturnType<typeof createNotificationWebSocket> | null>(null);
+
+type UserConn = {
+  user: string; machineId: string; ip: string; port: string;
+  deviceType: string; deviceId: string;
+  ws: ReturnType<typeof useWebSocket>;
+  interaction: ReturnType<typeof useScreenInteraction>;
+  screenRef: any;
+};
+const conns = ref<Record<string, UserConn>>({});
+// 当前激活的连接（模板内多次访问；v-if 收窄以通过 noUncheckedIndexedAccess）
+const activeConn = computed(() => conns.value[activeUser.value]);
+
+const TYPE_NAMES: Record<string, string> = {
+  ocr_click: '点击OCR文字', click: '点击坐标', input: '输入', paste: '粘贴',
+  cmd_exec: '命令行', wait: '等待', screenshot: '手动截图',
+};
+
+function fmt(s: number) {
+  return [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map((n) => String(n | 0).padStart(2, '0')).join(':');
+}
+
+async function loadDetail() {
+  scenario.value = await getScenarioDetailApi(scenarioId);
+  activeUser.value = scenario.value?.users_config[0]?.user || 'A';
+}
+
+function connectUser(user: string) {
+  const m = (scenario.value?.machines || {})[user];
+  if (!m) return;
+  const ws = useWebSocket();
+  const interaction = useScreenInteraction(ws.screenSize, {
+    sendInput: ws.sendInput,
+    realtimeInput: ws.realtimeInput,
+    isPcDevice: computed(() => ['harmony_pc', 'mac', 'windows'].includes(m.device_type)),
+  });
+  // markRaw：避免 conns 深层 reactive 把 ws/interaction 内的 ref 自动解包，
+  // 否则模板里 `.value` 取到 undefined（refs 只有在 reactive 代理上访问才会解包）。
+  conns.value[user] = markRaw({
+    user, machineId: m.id, ip: m.ip, port: String(m.port),
+    deviceType: m.device_type, deviceId: m.device_sn || m.id,
+    ws, interaction, screenRef: ref(null),
+  });
+  const codec = ['windows', 'harmony_mobile', 'harmony_pc'].includes(m.device_type) ? 'h264' : 'jpeg';
+  ws.connect(m.ip, Number(m.port), m.device_sn || m.id, m.device_type, undefined, codec);
+}
+
+function switchUser(user: string) {
+  if (activeUser.value === user) return;
+  activeUser.value = user;
+}
+
+// ---- legacy 平台(iOS/Android): 先截图后动作，再 POST steps/batch ----
+async function recordLegacyStep(user: string, machineId: string,
+                                action: { action_type: string; params: Record<string, any> }) {
+  const shot = await debugDeviceActionApi(machineId, { action_type: 'screenshot', params: {} });
+  const b64 = (shot.result as any)?.screenshot_base64;
+  await requestClient.post(`/api/core/scenario/${scenarioId}/steps/batch`, {
+    steps: [{ user, action_type: action.action_type, action_params: action.params, screenshot_b64: b64 }],
+  });
+}
+
+function handlePointerDown(user: string, event: PointerEvent) {
+  const conn = conns.value[user];
+  if (!conn) return;
+  const handled = conn.interaction.rtPointerDown(event);
+  if (!handled) {
+    // legacy: 由 handlePointerUp 合成 click/swipe 后走 recordLegacyStep
+    conn.interaction.handleDragStart(event);
+  }
+}
+
+async function handlePointerUp(user: string, event: PointerEvent) {
+  const conn = conns.value[user];
+  if (!conn) return;
+  const flushed = conn.interaction.rtPointerUp(event);
+  if (!flushed) {
+    const legacy = conn.interaction.handleDragEnd(event);
+    if (legacy?.type === 'click') {
+      // handleDragEnd 返回类型里 params 是联合（非可辨识联合），按 type 收窄后需断言，
+      // 与 device-debug/index.vue 的 `result.params as { x: number; y: number }` 同款
+      const clickParams = legacy.params as { x: number; y: number };
+      await recordLegacyStep(user, conn.machineId, {
+        action_type: 'click', params: { x: clickParams.x, y: clickParams.y },
+      });
+    } else if (legacy?.type === 'swipe') {
+      await recordLegacyStep(user, conn.machineId, {
+        action_type: 'swipe', params: legacy.params,
+      });
+    }
+  }
+}
+
+// ---- 实时指针流事件（模板内联访问 conns[activeUser] 无法通过类型收窄，收敛到脚本侧） ----
+function handlePointerMove(user: string, event: PointerEvent) {
+  conns.value[user]?.interaction.rtPointerMove(event);
+}
+
+function handlePointerCancel(user: string) {
+  conns.value[user]?.interaction.rtPointerCancel();
+}
+
+function handlePointerLeave(user: string) {
+  conns.value[user]?.interaction.rtPointerLeave();
+}
+
+function handleWheel(user: string, event: WheelEvent) {
+  conns.value[user]?.interaction.rtWheel(event);
+}
+
+function handleContextMenu(user: string) {
+  conns.value[user]?.interaction.rtContextMenu();
+}
+
+async function insertSnapshot() {
+  const res = await insertSnapshotApi(scenarioId);
+  if (res.errors && Object.keys(res.errors).length) {
+    ElMessage.warning(`部分设备截图失败: ${Object.keys(res.errors).join(', ')}`);
+  } else {
+    ElMessage.success('已插入步骤：一次捕获全部设备画面');
+  }
+}
+
+async function finishSave() {
+  await ElMessageBox.confirm(
+    `已录制 ${steps.value.length} 个操作。保存后可在列表编辑/导出。`, '结束录制',
+    { type: 'info' },
+  );
+  await stopRecordApi(scenarioId, true);
+  ElMessage.success('场景已保存，设备已释放');
+  router.push(`/scenario/edit/${scenarioId}`);
+}
+
+async function abandonExit() {
+  await ElMessageBox.confirm(
+    '已录制的操作与全部截图将不保存，占用的设备将立即释放。', '放弃本次录制？',
+    { type: 'warning' },
+  );
+  await stopRecordApi(scenarioId, true);
+  router.push('/scenario/list');
+}
+
+let keepTimer: ReturnType<typeof setInterval> | null = null;
+let recTimer: ReturnType<typeof setInterval> | null = null;
+
+onMounted(async () => {
+  await loadDetail();
+  scenario.value?.users_config.forEach((u) => connectUser(u.user));
+  // 心跳 + 占用倒计时
+  keepTimer = setInterval(async () => {
+    try {
+      const res = await keepaliveApi(scenarioId);
+      remainingSeconds.value = res.remaining_seconds;
+      if (res.expired) {
+        ElMessage.error('设备占用已达 30 分钟上限，设备已自动释放');
+        router.push('/scenario/list');
+      }
+    } catch { /* 网络抖动忽略，下轮重试 */ }
+  }, 10_000);
+  recTimer = setInterval(() => { recSeconds.value += 1; }, 1000);
+  // worker 回传步骤的实时推送
+  // 信封已核实：后端 manager.broadcast_to_group 原样发送 dict，
+  // 顶层即 {"type":"scenario_step","message":...,"data":{scenario_id, added}}。
+  wsNotif.value = createNotificationWebSocket({
+    onMessage: (msg: any) => {
+      if (msg?.type === 'scenario_step' && msg.data?.scenario_id === scenarioId) {
+        getScenarioDetailApi(scenarioId).then((d) => {
+          steps.value = d.steps || [];
+        });
+      }
+    },
+  });
+  wsNotif.value.connect();
+});
+
+onBeforeUnmount(() => {
+  if (keepTimer) clearInterval(keepTimer);
+  if (recTimer) clearInterval(recTimer);
+  wsNotif.value?.close?.();
+  Object.values(conns.value).forEach((c) => c.ws.disconnect());
+});
+</script>
+
+<template>
+  <Page auto-content-height>
+    <ElCard class="mb-3">
+      <div class="flex items-center gap-4">
+        <ElButton text @click="abandonExit">← </ElButton>
+        <span class="text-base font-semibold">{{ scenario?.name }}</span>
+        <ElTag type="danger"><span class="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-red-500"></span>录制中</ElTag>
+        <span class="font-mono text-lg">{{ fmt(recSeconds) }}</span>
+        <div class="flex-1"></div>
+        <span class="text-xs text-gray-400">
+          设备占用 · 自动续期中 · 剩余 <span class="font-mono">{{ fmt(remainingSeconds) }}</span>
+        </span>
+        <ElButton type="danger" @click="finishSave">结束并保存</ElButton>
+      </div>
+    </ElCard>
+
+    <div class="mb-3 flex gap-2 overflow-x-auto">
+      <div v-for="(conn, user) in conns" :key="user"
+           class="flex cursor-pointer items-center gap-2 rounded-lg border bg-white px-4 py-2 text-sm"
+           :class="user === activeUser ? 'border-blue-400 bg-blue-50 font-semibold' : ''"
+           @click="switchUser(user)">
+        <span class="flex size-6 items-center justify-center rounded-full text-xs font-bold text-white"
+              :style="{ background: user === 'A' ? '#409EFF' : user === 'B' ? '#67C23A' : '#8B5CF6' }">
+          {{ user }}
+        </span>
+        user{{ user }}
+        <ElTag size="small">{{ scenario?.users_config.find((u) => u.user === user)?.tag }}</ElTag>
+        <span class="text-xs text-gray-400">{{ conn.ip }}</span>
+      </div>
+    </div>
+
+    <ElCard class="mb-3">
+      <div class="flex items-center gap-3 px-3 py-2">
+        <ElButton type="primary" @click="insertSnapshot">📷 插入步骤（截取全部设备）</ElButton>
+        <span class="text-xs text-gray-400">
+          场景里 A 操作后、B 收到了提示？点这里一次截取全部设备画面插入步骤 · 新步骤自动出现在下方操作流最顶部
+        </span>
+      </div>
+    </ElCard>
+
+    <ElCard class="mb-3">
+      <div class="px-3 py-2 text-sm font-semibold">
+        {{ activeUser }} · {{ conns[activeUser]?.deviceType }} · {{ conns[activeUser]?.ip }}
+      </div>
+      <div class="bg-black" style="height: 50vh">
+        <ScreenDisplay
+          v-if="activeConn"
+          :ref="(el: any) => { if (activeConn) activeConn.screenRef = el }"
+          :screenshot-url="activeConn.ws.screenshotBase64.value"
+          :screen-size="activeConn.ws.screenSize.value"
+          :ws-status="activeConn.ws.status.value"
+          :mouse-coord="activeConn.interaction.mouseCoord.value"
+          :is-in-screen="activeConn.interaction.isInScreen.value"
+          :click-indicator="activeConn.interaction.clickIndicator.value"
+          :is-dragging="activeConn.interaction.isDragging.value"
+          :drag-start="activeConn.interaction.dragStart.value"
+          :drag-end="activeConn.interaction.dragEnd.value"
+          :video-mode="activeConn.ws.videoMode.value"
+          @pointerdown="handlePointerDown(activeUser, $event)"
+          @pointerup="handlePointerUp(activeUser, $event)"
+          @pointermove="handlePointerMove(activeUser, $event)"
+          @pointercancel="handlePointerCancel(activeUser)"
+          @pointerleave="handlePointerLeave(activeUser)"
+          @wheel="handleWheel(activeUser, $event)"
+          @contextmenu="handleContextMenu(activeUser)"
+        />
+      </div>
+    </ElCard>
+
+    <ElCard>
+      <div class="flex items-center px-3 py-2">
+        <span class="text-sm font-semibold">操作流</span>
+        <span class="ml-3 text-xs text-gray-400">已录制 {{ steps.length }} 个操作</span>
+        <span class="ml-auto text-xs text-gray-400">点击操作类型标签可重新归类 · 每次操作自动截取操作前画面</span>
+      </div>
+      <ElTable :data="steps" max-height="220" size="small">
+        <ElTableColumn label="截图" width="110">
+          <template #default="{ row }">
+            <img v-if="row.screenshot_url" :src="row.screenshot_url" class="h-9 rounded border" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="user" label="用户" width="70" />
+        <ElTableColumn label="操作" width="120">
+          <template #default="{ row }">
+            <ElTag size="small">{{ TYPE_NAMES[row.action_type] || row.action_type }}</ElTag>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="内容" min-width="200">
+          <template #default="{ row }">
+            {{ row.action_params?.target || row.action_params?.value
+              || (row.action_params?.x ? `坐标(${row.action_params.x},${row.action_params.y})` : '') }}
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </ElCard>
+  </Page>
+</template>
