@@ -100,6 +100,9 @@ async def add_steps_batch(
     scn = await scenario_service.ScenarioService.get_by_id(db, scenario_id)
     if not scn:
         raise HTTPException(status_code=404, detail="场景不存在")
+    # 状态守卫：仅录制中的 draft 场景可追加步骤，防止 saved 场景被 worker 残留会话写入幽灵步骤。
+    if scn.status != "draft" or not scn.recording_session_id:
+        raise HTTPException(status_code=409, detail="场景不在录制中")
     added = await scenario_service.ScenarioService.add_steps_batch(db, scenario_id, steps)
     await manager.broadcast_to_group(
         f"notifications_user_{scn.sys_creator_id}",

@@ -41,8 +41,17 @@ async def cleanup_expired_recordings(job_code: str = None, **kwargs) -> int:
                     await EnvPoolManager.release_machine(db, m["id"])
                 except Exception as exc:
                     logger.warning(f"超时释放失败 scenario={scn.id} machine={m['id']}: {exc}")
+            # 幽灵录制防护：兜底清理必须通知旧 worker stop，否则 worker 侧 is_active 恒真，
+            # 设备被他人申请后步骤仍会写入本 draft 场景。通知无 DB 依赖（独立会话），best-effort。
+            if machines:
+                try:
+                    from core.scenario.service import _notify_worker_record
+                    await _notify_worker_record(machines, scn.id, scn.recording_session_id or "", start=False)
+                except Exception as exc:
+                    logger.warning(f"超时清理通知 worker stop 失败 scenario={scn.id}: {exc}")
             scn.recording_session_id = None
             scn.recording_started_at = None
+            scn.machines = None
             cleaned += 1
         await db.commit()
     if cleaned:

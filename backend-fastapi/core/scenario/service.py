@@ -259,6 +259,19 @@ class ScenarioService(BaseService):
             scn = await scn
         if not scn:
             raise ValueError("场景不存在")
+        # 重入守卫：上次会话残留（如录制页意外关闭后、30 分钟兜底清理运行前再次进入）→
+        # 旧设备会失去引用被长期占用。先 best-effort 通知旧 worker stop，再逐台释放旧设备。
+        stale = scn.machines or {}
+        if stale:
+            try:
+                await _notify_worker_record(stale, scenario_id, scn.recording_session_id or "", start=False)
+            except Exception:
+                pass
+            for _user, m in stale.items():
+                try:
+                    await release_machine(db, m["id"])
+                except Exception:
+                    pass
         users = users_config or scn.users_config
         requests = {u["user"]: u["tag"] for u in users}
         ok, result = await allocate_machines(db, scn.namespace, requests, testcase_id=scenario_id)
