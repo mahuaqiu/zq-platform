@@ -63,6 +63,8 @@ DEFAULT_WHITE_LIST_PATTERNS = [
     r"^/api/public/.*",
     # 测试报告 HTML 静态文件（公开访问）
     r"^/test-reports-html/.*",
+    r"^/scenario-shots/.*",                      # 场景回放截图(与测试报告同模式公开)
+    r"^/api/core/scenario/[\w-]+/steps/batch$",  # worker 录制步骤回传(与 /env/register 同策略)
     # 测试日志上报接口（供外部 worker 调用，无需认证）
     # 外部系统触发已保存脚本下发/查询进度，无需认证
     r"^/api/core/config-template/deploy-script$",

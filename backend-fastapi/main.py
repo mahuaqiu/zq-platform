@@ -167,6 +167,11 @@ html_path = Path(settings.TEST_REPORT_HTML_PATH)
 html_path.mkdir(parents=True, exist_ok=True)
 app.mount("/test-reports-html", StaticFiles(directory=str(html_path)), name="test-reports")
 
+# 场景回放截图静态文件（公开访问，与测试报告同模式）
+_scenario_shot_path = Path(settings.SCENARIO_SCREENSHOT_PATH)
+_scenario_shot_path.mkdir(parents=True, exist_ok=True)
+app.mount("/scenario-shots", StaticFiles(directory=str(_scenario_shot_path)), name="scenario-shots")
+
 
 @app.get("/", tags=["根路径"])
 async def root():

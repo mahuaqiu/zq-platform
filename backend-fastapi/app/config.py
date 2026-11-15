@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     TEST_REPORT_HTML_CLEANUP_DAYS: int = 15  # HTML 文件保留天数
     TEST_REPORT_DETAIL_CLEANUP_DAYS: int = 30  # 明细记录保留天数
 
+    # 场景回放截图存储
+    SCENARIO_SCREENSHOT_PATH: str = "/data/scenario_screenshots"
+
     # OAuth配置
     GRANT_ADMIN_TO_OAUTH_USER: bool = False  # 是否给OAuth用户授予管理员权限
     # Gitee OAuth
