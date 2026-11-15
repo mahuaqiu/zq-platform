@@ -22,6 +22,7 @@ import { requestClient } from '#/api/request';
 import ScreenDisplay from '../device-debug/components/ScreenDisplay.vue';
 import { useScreenInteraction } from '../device-debug/hooks/useScreenInteraction';
 import { useWebSocket } from '../device-debug/hooks/useWebSocket';
+import { TYPE_NAMES } from './components/scenarioTypes';
 
 defineOptions({ name: 'ScenarioRecord' });
 
@@ -46,11 +47,6 @@ type UserConn = {
 const conns = ref<Record<string, UserConn>>({});
 // 当前激活的连接（模板内多次访问；v-if 收窄以通过 noUncheckedIndexedAccess）
 const activeConn = computed(() => conns.value[activeUser.value]);
-
-const TYPE_NAMES: Record<string, string> = {
-  ocr_click: '点击OCR文字', click: '点击坐标', input: '输入', paste: '粘贴',
-  cmd_exec: '命令行', wait: '等待', screenshot: '手动截图',
-};
 
 function fmt(s: number) {
   return [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map((n) => String(n | 0).padStart(2, '0')).join(':');
@@ -185,6 +181,66 @@ async function insertSnapshot() {
   }
 }
 
+// 备注截图：优先取当前 Tab 推流的当前画面（screenshotBase64 是 MJPEG 帧的 blob URL，
+// 需转回 base64 才能作为 screenshot_b64 提交）；h264 模式下无 MJPEG 帧（值为空），
+// 降级走 debug 通道截图（同 legacy 路径 handleDragEnd 前截图的做法）；再失败返回 null，
+// 备注不带截图继续提交。
+async function captureScreenB64(): Promise<null | string> {
+  const conn = conns.value[activeUser.value];
+  if (!conn) return null;
+  const url = conn.ws.screenshotBase64.value;
+  if (url && url.startsWith('blob:')) {
+    try {
+      const blob = await (await fetch(url)).blob();
+      const b64 = await new Promise<null | string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1] || null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
+      if (b64) return b64;
+    } catch { /* blob 读取失败，降级走 debug 通道 */ }
+  }
+  try {
+    const shot = await debugDeviceActionApi(conn.machineId, { action_type: 'screenshot', params: {} });
+    return (shot.result as any)?.screenshot_base64 || null;
+  } catch {
+    return null;
+  }
+}
+
+// 插入备注：当前 Tab 用户 + 当前设备画面。steps/batch 端点会向创建者广播
+// scenario_step WS（见 backend api.py add_steps_batch），操作流随推送自动刷新。
+async function insertNote() {
+  let text = '';
+  try {
+    ({ value: text } = await ElMessageBox.prompt(
+      `备注将写入 user${activeUser.value} 的操作流，并附带当前设备画面。`,
+      '插入备注',
+      { inputPlaceholder: '备注内容…', inputType: 'textarea', inputValue: '' },
+    ));
+  } catch {
+    return; // 取消（ElMessageBox reject），零副作用
+  }
+  text = text.trim();
+  if (!text) {
+    ElMessage.warning('备注内容不能为空');
+    return;
+  }
+  const screenshotB64 = await captureScreenB64();
+  try {
+    await requestClient.post(`/api/core/scenario/${scenarioId}/steps/batch`, {
+      steps: [{
+        user: activeUser.value, source: 'manual', action_type: 'note',
+        action_params: { text }, screenshot_b64: screenshotB64, client_time: Date.now(),
+      }],
+    });
+    ElMessage.success('已插入备注');
+  } catch {
+    ElMessage.error('备注提交失败，请重试');
+  }
+}
+
 // 确认取消（ElMessageBox reject）用 .catch 吞掉，与 scenario/list.vue 的写法一致
 function finishSave() {
   ElMessageBox.confirm(
@@ -302,6 +358,7 @@ onBeforeUnmount(() => {
     <ElCard class="mb-3">
       <div class="flex items-center gap-3 px-3 py-2">
         <ElButton type="primary" @click="insertSnapshot">📷 插入步骤（截取全部设备）</ElButton>
+        <ElButton text @click="insertNote">📝 插入备注（当前设备画面）</ElButton>
         <span class="text-xs text-gray-400">
           场景里 A 操作后、B 收到了提示？点这里一次截取全部设备画面插入步骤 · 新步骤自动出现在下方操作流最顶部
         </span>
@@ -358,7 +415,7 @@ onBeforeUnmount(() => {
         </ElTableColumn>
         <ElTableColumn label="内容" min-width="200">
           <template #default="{ row }">
-            {{ row.action_params?.target || row.action_params?.value
+            {{ row.action_params?.target || row.action_params?.value || row.action_params?.text
               || (row.action_params?.x ? `坐标(${row.action_params.x},${row.action_params.y})` : '') }}
           </template>
         </ElTableColumn>

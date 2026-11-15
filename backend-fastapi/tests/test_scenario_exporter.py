@@ -68,6 +68,37 @@ def test_render_markdown_match_mode_without_timeout():
     assert "- 超时:" not in md
 
 
+def test_render_markdown_note_type_step():
+    """note 类型步骤：TYPE_NAMES 中文名「备注」+ 内容行 `- 备注: {params.text}`；
+    同时携带 note 字段时只渲染 params.text 一行（合并/去重，不出现两条 `- 备注:`）。"""
+    steps = [
+        {"seq": 1, "user": "A", "source": "manual", "action_type": "note",
+         "action_params": {"text": "此处等待审批流刷新"}, "screenshot_url": None,
+         "enabled": True},
+        {"seq": 2, "user": "B", "source": "manual", "action_type": "note",
+         "action_params": {"text": "B 已收到通知"}, "screenshot_url": None,
+         "enabled": True, "note": "重复备注字段"},
+    ]
+    md = render_markdown(SCN, steps)
+    assert "## STEP 1 [userA·web] 备注（手动插入）" in md
+    assert "- 动作: note" in md
+    assert "- 备注: 此处等待审批流刷新" in md
+    assert "- 备注: B 已收到通知" in md
+    # note 类型 + note 字段并存：只渲染 params.text 一行
+    assert "重复备注字段" not in md
+
+
+def test_render_markdown_plain_step_note_field_unchanged():
+    """非 note 类型步骤携带 note 字段：保持既有 `- 备注: {note}` 行为（回归）。"""
+    steps = [
+        {"seq": 1, "user": "A", "source": "recorded", "action_type": "click",
+         "action_params": {"x": 100, "y": 200}, "screenshot_url": None,
+         "enabled": True, "note": "这里网络卡顿，重试了一次"},
+    ]
+    md = render_markdown(SCN, steps)
+    assert "- 备注: 这里网络卡顿，重试了一次" in md
+
+
 def test_build_zip_contains_md_and_shots():
     data = build_zip("# t", {"screenshots/step1.jpg": b"img"})
     zf = zipfile.ZipFile(io.BytesIO(data))

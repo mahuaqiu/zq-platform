@@ -2,21 +2,22 @@
 <script setup lang="ts">
 import type { Scenario } from '#/api/core/scenario';
 
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
 import { useAccessStore } from '@vben/stores';
 
 import {
-  ElButton, ElCard, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable,
-  ElTableColumn, ElTag,
+  ElButton, ElCard, ElDialog, ElInput, ElMessage, ElMessageBox, ElOption,
+  ElPagination, ElSelect, ElTable, ElTableColumn, ElTag,
 } from 'element-plus';
 
 import {
-  createScenarioApi, deleteScenarioApi, exportScenarioUrl, getScenarioListApi, startRecordApi,
-  stopRecordApi,
+  createScenarioApi, deleteScenarioApi, exportScenarioUrl, getScenarioListApi,
+  getTagOptionsApi, startRecordApi, stopRecordApi,
 } from '#/api/core/scenario';
+import { useNamespaceStore } from '../env-machine/store';
 
 defineOptions({ name: 'ScenarioList' });
 
@@ -37,18 +38,70 @@ async function loadData() {
   }
 }
 
-function openCreate() {
-  ElMessageBox.prompt('输入新场景名称', '新建录制场景', { inputValue: '' })
-    .then(async ({ value }) => {
-      // 一期简化：默认双用户(A/web, B/windows)直进工作台；设备池/标签配置二期细化
-      const created = await createScenarioApi({
-        name: value, namespace: 'Gamma',
-        users_config: [{ user: 'A', tag: 'web' }, { user: 'B', tag: 'windows' }],
-      });
-      await startRecordApi(created.id);
-      router.push(`/scenario/record/${created.id}`);
-    })
-    .catch(() => {});
+// ---- 新建场景配置弹窗（替代一期 ElMessageBox.prompt 直进工作台） ----
+const namespaceStore = useNamespaceStore();
+const createOpen = ref(false);
+const creating = ref(false);
+const tagOptions = ref<string[]>([]);
+const createForm = reactive({
+  name: '', description: '', namespace: '',
+  users: [] as { tag: string }[],
+});
+// 设备池下拉：复用 namespace store（namespaceOptions 首项为「全部」空值，过滤掉）
+const poolOptions = computed(() => namespaceStore.namespaceOptions.filter((o) => o.value));
+
+function userLetter(i: number) {
+  return String.fromCharCode(65 + i);
+}
+
+async function loadTagOptions() {
+  tagOptions.value = createForm.namespace ? await getTagOptionsApi(createForm.namespace) : [];
+}
+
+/** 标签默认值：优先保留一期 A/web、B/windows 语义（标签列表含则选它），否则取第一个 */
+function defaultTag(preferred: string) {
+  return tagOptions.value.includes(preferred) ? preferred : (tagOptions.value[0] || '');
+}
+
+async function openCreate() {
+  await namespaceStore.loadNamespaceConfig();
+  createForm.name = '';
+  createForm.description = '';
+  // 默认设备池：第一个可用池（替代一期写死的 Gamma）
+  createForm.namespace = poolOptions.value[0]?.value || '';
+  await loadTagOptions();
+  createForm.users = [{ tag: defaultTag('web') }, { tag: defaultTag('windows') }];
+  createOpen.value = true;
+}
+
+// 切换设备池：重新拉取标签并清空已选标签
+async function onPoolChange() {
+  await loadTagOptions();
+  createForm.users.forEach((u) => { u.tag = ''; });
+}
+
+// 校验：名称非空 + 已选设备池 + ≥1 个用户 + 每行标签必选
+const canCreate = computed(() => Boolean(createForm.name.trim()) && Boolean(createForm.namespace)
+  && createForm.users.length >= 1 && createForm.users.every((u) => u.tag));
+
+async function confirmCreate() {
+  if (!canCreate.value || creating.value) return;
+  creating.value = true;
+  try {
+    const created = await createScenarioApi({
+      name: createForm.name.trim(),
+      description: createForm.description.trim() || undefined,
+      namespace: createForm.namespace,
+      users_config: createForm.users.map((u, i) => ({ user: userLetter(i), tag: u.tag })),
+    });
+    await startRecordApi(created.id);
+    createOpen.value = false;
+    router.push(`/scenario/record/${created.id}`);
+  } catch {
+    ElMessage.error('创建场景失败，请重试');
+  } finally {
+    creating.value = false;
+  }
 }
 
 async function resume(row: Scenario) {
@@ -140,5 +193,46 @@ onMounted(loadData);
           @current-change="(p: number) => { query.page = p; loadData(); }" />
       </div>
     </ElCard>
+
+    <!-- 新建场景配置弹窗：取消零副作用（仅读取类请求），确认后直进工作台 -->
+    <ElDialog v-model="createOpen" title="新建录制场景" width="520px">
+      <div class="mb-4">
+        <div class="mb-1 text-sm text-gray-500">名称（必填）</div>
+        <ElInput v-model="createForm.name" placeholder="场景名称" maxlength="100" />
+      </div>
+      <div class="mb-4">
+        <div class="mb-1 text-sm text-gray-500">描述（选填）</div>
+        <ElInput v-model="createForm.description" type="textarea" :rows="2"
+                 placeholder="场景用途说明…" />
+      </div>
+      <div class="mb-4">
+        <div class="mb-1 text-sm text-gray-500">设备池</div>
+        <ElSelect v-model="createForm.namespace" class="w-full" placeholder="选择设备池"
+                  @change="onPoolChange">
+          <ElOption v-for="o in poolOptions" :key="o.value" :label="o.label" :value="o.value" />
+        </ElSelect>
+      </div>
+      <div class="mb-2">
+        <div class="mb-1 text-sm text-gray-500">场景用户（每行一个，标签必选）</div>
+        <div v-for="(u, i) in createForm.users" :key="i" class="mb-2 flex items-center gap-2">
+          <span class="flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                :style="{ background: i === 0 ? '#409EFF' : i === 1 ? '#67C23A' : '#8B5CF6' }">
+            {{ userLetter(i) }}
+          </span>
+          <ElSelect v-model="u.tag" class="flex-1" placeholder="选择标签（必选）">
+            <ElOption v-for="t in tagOptions" :key="t" :label="t" :value="t" />
+          </ElSelect>
+          <ElButton text type="danger" @click="createForm.users.splice(i, 1)">删除</ElButton>
+        </div>
+        <ElButton size="small" :disabled="createForm.users.length >= 26"
+                  @click="createForm.users.push({ tag: '' })">＋ 添加用户</ElButton>
+      </div>
+      <template #footer>
+        <ElButton @click="createOpen = false">取消</ElButton>
+        <ElButton type="primary" :disabled="!canCreate" :loading="creating" @click="confirmCreate">
+          创建并开始
+        </ElButton>
+      </template>
+    </ElDialog>
   </Page>
 </template>

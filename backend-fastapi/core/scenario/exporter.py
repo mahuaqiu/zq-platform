@@ -11,7 +11,7 @@ TYPE_NAMES = {
     "image_assert": "断言图片", "ocr_exist": "文字存在检查",
     "start_app": "拉起APP", "stop_app": "停止APP",
     "cmd_exec": "命令行", "navigate": "打开网页", "wait": "等待",
-    "screenshot": "手动截图", "verify": "验证点",
+    "screenshot": "手动截图", "verify": "验证点", "note": "备注",
 }
 
 
@@ -55,7 +55,11 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
             lines.append(
                 f"- 验证点: {params.get('sub', '')}「{params.get('target', '')}」{params.get('timeout', '')}s"
             )
-        if s.get("note"):
+        if s["action_type"] == "note":
+            # note 类型步骤：params.text 即步骤内容，渲染为备注行；
+            # 若同时携带 note 字段只渲染 params.text 一行（避免重复 `- 备注:`）
+            lines.append(f"- 备注: {params.get('text', '')}")
+        elif s.get("note"):
             lines.append(f"- 备注: {s['note']}")
     return "\n".join(lines) + "\n"
 

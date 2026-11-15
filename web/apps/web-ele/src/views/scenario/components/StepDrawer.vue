@@ -139,6 +139,7 @@ function onTypeChange(picked: string) {
           </ElOptionGroup>
           <ElOptionGroup label="证据 / 快照">
             <ElOption label="手动截图" value="screenshot" />
+            <ElOption label="备注" value="note" />
           </ElOptionGroup>
         </ElSelect>
         <div class="mt-1 text-xs text-gray-400">
@@ -168,6 +169,19 @@ function onTypeChange(picked: string) {
             v-model="params.timeout"
             :min="1"
             :max="120"
+            @change="saveParams"
+          />
+        </div>
+      </template>
+      <!-- note 步骤：textarea 编辑 params.text，经 saveParams 写回 -->
+      <template v-else-if="step.action_type === 'note'">
+        <div class="mb-4">
+          <div class="mb-1 text-sm text-gray-500">备注内容</div>
+          <ElInput
+            v-model="params.text"
+            type="textarea"
+            :rows="3"
+            placeholder="备注内容…"
             @change="saveParams"
           />
         </div>

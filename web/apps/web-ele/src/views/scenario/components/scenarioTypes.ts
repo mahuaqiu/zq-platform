@@ -26,6 +26,7 @@ export const TYPE_NAMES: Record<string, string> = {
   verify: '验证点',
   screenshot: '手动截图',
   manual: '手动截图',
+  note: '备注',
 };
 
 /** 验证子类型（verify 步骤 action_params.sub 的可取值） */
@@ -97,7 +98,8 @@ export function isVerifyType(type: string): boolean {
 /**
  * 归类 / 改类型的统一转换：
  * - 选非验证类型：只改 action_type，action_params 原样保留，source 不变；
- * - 选验证类型：转为 verify 步骤结构（source='verify'，params={sub, target 继承, timeout:5}）。
+ * - 选验证类型：转为 verify 步骤结构（source='verify'，params={sub, target 继承, timeout:5}）；
+ * - 选 note：清空遗留参数（note 只携带 text，避免其它类型 target/value 残留进导出）。
  */
 export function buildTypeChange(
   step: Pick<ScenarioStep, 'action_params' | 'source'>,
@@ -117,6 +119,6 @@ export function buildTypeChange(
   return {
     action_type: picked,
     source: step.source,
-    action_params: step.action_params || {},
+    action_params: picked === 'note' ? {} : (step.action_params || {}),
   };
 }

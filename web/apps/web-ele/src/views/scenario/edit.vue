@@ -84,6 +84,7 @@ function sideOf(user: string) {
 function contentText(s: ScenarioStep) {
   const p = s.action_params || {};
   if (s.action_type === 'verify') return `验证「${p.target}」`;
+  if (s.action_type === 'note') return `备注「${p.text || ''}」`;
   if (s.action_type === 'ocr_click') return `OCR 点击「${p.target}」`;
   if (s.action_type === 'ocr_input' || s.action_type === 'input') return `「${p.target}」= ${p.value}`;
   if (s.action_type === 'cmd_exec') return `$ ${p.value}`;
