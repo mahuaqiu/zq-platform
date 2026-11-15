@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import type { Scenario, ScenarioStep } from '#/api/core/scenario';
 
-import { computed, markRaw, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
@@ -156,27 +156,49 @@ async function insertSnapshot() {
   }
 }
 
-async function finishSave() {
-  await ElMessageBox.confirm(
+// 确认取消（ElMessageBox reject）用 .catch 吞掉，与 scenario/list.vue 的写法一致
+function finishSave() {
+  ElMessageBox.confirm(
     `已录制 ${steps.value.length} 个操作。保存后可在列表编辑/导出。`, '结束录制',
     { type: 'info' },
-  );
-  await stopRecordApi(scenarioId, true);
-  ElMessage.success('场景已保存，设备已释放');
-  router.push(`/scenario/edit/${scenarioId}`);
+  )
+    .then(async () => {
+      await stopRecordApi(scenarioId, true);
+      ElMessage.success('场景已保存，设备已释放');
+      router.push(`/scenario/edit/${scenarioId}`);
+    })
+    .catch(() => {});
 }
 
-async function abandonExit() {
-  await ElMessageBox.confirm(
+function abandonExit() {
+  ElMessageBox.confirm(
     '已录制的操作与全部截图将不保存，占用的设备将立即释放。', '放弃本次录制？',
     { type: 'warning' },
-  );
-  await stopRecordApi(scenarioId, true);
-  router.push('/scenario/list');
+  )
+    .then(async () => {
+      await stopRecordApi(scenarioId, true);
+      router.push('/scenario/list');
+    })
+    .catch(() => {});
 }
 
 let keepTimer: ReturnType<typeof setInterval> | null = null;
 let recTimer: ReturnType<typeof setInterval> | null = null;
+
+// 接通 H264(MSE) 视频渲染（同 device-debug/index.vue 的 watch(videoMode) 模式）：
+// 激活连接进入 h264 模式后 ScreenDisplay 才渲染 <video>，等 nextTick ref 就绪后
+// 把 video 元素绑定给「该连接自己的」useWebSocket 解码器。activeUser 切换也要重绑：
+// 切回 h264 连接时 <video> 是新元素，而各连接的解码器只认自己 attach 过的元素。
+watch(
+  [() => conns.value[activeUser.value]?.ws.videoMode.value, activeUser],
+  async () => {
+    await nextTick();
+    const conn = conns.value[activeUser.value];
+    if (!conn) return;
+    conn.ws.attachVideoEl(conn.screenRef?.videoRef ?? null);
+  },
+  { immediate: true },
+);
 
 onMounted(async () => {
   await loadDetail();
