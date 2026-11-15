@@ -142,3 +142,39 @@ class ScenarioService(BaseService):
             .limit(page_size)
         )
         return list(result.scalars()), total
+
+    @classmethod
+    async def get_detail(cls, db: AsyncSession, scenario_id: str) -> Optional[dict]:
+        from core.scenario.shot_store import shot_url
+        scn = await cls.get_by_id(db, scenario_id)
+        if not scn:
+            return None
+        steps = await cls.get_steps(db, scenario_id)
+        shots = {}
+        if steps:
+            shot_ids = {s.screenshot_id for s in steps if s.screenshot_id}
+            for ex in (s.extra_shots or [] for s in steps):
+                for item in ex:
+                    shot_ids.add(item["shot_id"])
+            if shot_ids:
+                result = await db.execute(
+                    select(ScenarioScreenshot).where(ScenarioScreenshot.id.in_(shot_ids))
+                )
+                shots = {s.id: shot_url(s) for s in result.scalars()}
+        step_out = []
+        for s in steps:
+            step_out.append({
+                "id": s.id, "seq": s.seq, "user": s.user, "source": s.source,
+                "action_type": s.action_type, "action_params": s.action_params or {},
+                "screenshot_url": shots.get(s.screenshot_id) if s.screenshot_id else None,
+                "extra_shots": [
+                    {"user": e["user"], "url": shots.get(e["shot_id"])}
+                    for e in (s.extra_shots or [])
+                ],
+                "enabled": s.enabled, "note": s.note,
+            })
+        return {
+            "id": scn.id, "name": scn.name, "description": scn.description,
+            "namespace": scn.namespace, "users_config": scn.users_config,
+            "status": scn.status, "machines": scn.machines, "steps": step_out,
+        }
