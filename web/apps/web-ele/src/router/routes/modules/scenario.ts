@@ -19,6 +19,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('#/views/scenario/edit.vue'),
     meta: { title: '场景编辑', hideInMenu: true },
   },
+  {
+    path: '/scenario/atoms',
+    name: 'ScenarioAtoms',
+    component: () => import('#/views/scenario/atoms.vue'),
+    meta: { title: '原子方法', hideInMenu: true },
+  },
 ];
 
 export default routes;

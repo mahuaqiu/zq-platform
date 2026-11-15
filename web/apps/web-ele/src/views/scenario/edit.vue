@@ -15,19 +15,22 @@ import {
   getScenarioDetailApi, saveScenarioApi,
   type ScenarioUserConfig, type StepIn,
 } from '#/api/core/scenario';
+import AtomPalette from './components/AtomPalette.vue';
 import InsertAwModal, { type AwInsertPayload } from './components/InsertAwModal.vue';
 import Lightbox from './components/Lightbox.vue';
 import {
-  buildTypeChange, classifiable, effectiveType, isVerifyType, typeLabel,
+  buildTypeChange, isVerifyType, typeLabel,
 } from './components/scenarioTypes';
 import StepDrawer from './components/StepDrawer.vue';
-import TypeGroupMenu from './components/TypeGroupMenu.vue';
+import { useAtomActions } from './composables/useAtomActions';
 
 defineOptions({ name: 'ScenarioEdit' });
 
 const route = useRoute();
 const router = useRouter();
 const scenarioId = route.params.id as string;
+
+const { byCode } = useAtomActions();
 
 const scenario = ref<Scenario | null>(null);
 const steps = ref<ScenarioStep[]>([]);
@@ -192,7 +195,7 @@ function onDrawerInsertVerify() {
   scrollStepIntoView(ns.id);
 }
 
-/** 归类分组菜单 / 抽屉下拉共用：改类型或转验证点（结构性变更：先 pushHist） */
+/** 归类/改类型统一入口（原子面板拖放落卡）：改类型或转验证点（结构性变更：先 pushHist） */
 function applyType(s: ScenarioStep, picked: string) {
   pushHist();
   const next = buildTypeChange(s, picked);
@@ -202,6 +205,29 @@ function applyType(s: ScenarioStep, picked: string) {
   ElMessage.success(`已归类为：${typeLabel(picked)}${isVerifyType(picked) ? '（验证点）' : ''}`);
 }
 
+// ---- 原子面板拖拽：拖方法到卡片上 = 改类型/归类（设计 §4.3） ----
+const paletteCollapsed = ref(false);
+const dragOverSid = ref('');
+
+function onCardDragOver(e: DragEvent, s: ScenarioStep) {
+  e.preventDefault();
+  dragOverSid.value = s.id;
+}
+
+function onCardDragLeave(s: ScenarioStep) {
+  if (dragOverSid.value === s.id) dragOverSid.value = '';
+}
+
+function onCardDrop(e: DragEvent, s: ScenarioStep) {
+  e.preventDefault();
+  dragOverSid.value = '';
+  const code = e.dataTransfer?.getData('text/plain') || '';
+  if (!code) return;
+  // 仅库内原子方法可落（screenshot/note 等内置节点不在库中，自然排除）
+  if (!byCode(code)) return;
+  applyType(s, code);
+}
+
 /** 插入 AW：确认后追加到时间线末尾（结构性变更：先 pushHist），并滚动定位到新卡片 */
 function onAwInsert(p: AwInsertPayload) {
   pushHist();
@@ -209,6 +235,7 @@ function onAwInsert(p: AwInsertPayload) {
   const ns: ScenarioStep = {
     id: tmpId(), seq: (last?.seq ?? 0) + 1, user: p.user, source: 'manual',
     action_type: p.action_type, action_params: p.action_params, enabled: true,
+    note: p.note,
   };
   steps.value.push(ns);
   awOpen.value = false;
@@ -313,7 +340,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
       </div>
     </ElCard>
 
-    <ElCard>
+    <div class="flex items-stretch gap-3">
+      <ElCard class="min-w-0 flex-1">
       <div v-if="selected.size" class="sticky top-0 z-10 flex items-center gap-2 bg-blue-50 px-4 py-2 text-sm">
         已选 {{ selected.size }} 步
         <ElButton size="small" type="danger" @click="batchDelete">批量删除</ElButton>
@@ -341,12 +369,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
         <div v-for="s in visibleSteps" :id="`step-card-${s.id}`" :key="s.id"
              class="relative my-2 cursor-pointer"
              :class="[sideOf(s.user), s.enabled ? '' : 'opacity-50']"
-             @click="openDrawer(s.id)">
+             @click="openDrawer(s.id)"
+             @dragover.prevent="onCardDragOver($event, s)"
+             @dragleave="onCardDragLeave(s)"
+             @drop="onCardDrop($event, s)">
           <span class="absolute top-1/2 z-10 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] bg-white"
                 :class="s.source === 'manual' ? 'rounded-sm' : ''"
                 :style="{ left: `calc(50% + ${offByUser[s.user]}px)`, borderColor: USER_COLORS[s.user] }"></span>
           <div class="group flex items-center gap-3 rounded-lg border bg-white p-3 shadow-sm transition hover:shadow-md"
-               :class="sideOf(s.user) === 'side-l' ? 'ml-auto mr-[calc(50%+70px)]' : 'ml-[calc(50%+70px)]'"
+               :class="[sideOf(s.user) === 'side-l' ? 'ml-auto mr-[calc(50%+70px)]' : 'ml-[calc(50%+70px)]',
+                        dragOverSid === s.id ? '!border-blue-400 !bg-blue-50/40 ring-2 ring-blue-300' : '']"
                style="width: fit-content; min-width: 280px; max-width: calc(50% - 70px)">
             <ElCheckbox :model-value="selected.has(s.id)" @click.stop="toggleSelect(s.id)" />
             <img v-if="s.screenshot_url" :src="s.screenshot_url"
@@ -355,15 +387,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
             <div class="min-w-0 flex-1">
               <div class="mb-1 flex flex-wrap items-center gap-2">
                 <span class="font-mono text-xs text-gray-400">{{ String(s.seq).padStart(2, '0') }}</span>
-                <!-- 类型标签：可归类类型点击弹分组菜单；verify 步骤橙色区分；screenshot 等证据节点不出菜单 -->
-                <TypeGroupMenu v-if="classifiable(effectiveType(s))" :current="effectiveType(s)"
-                               @pick="(t) => applyType(s, t)">
-                  <ElTag size="small" :type="s.action_type === 'verify' ? 'warning' : undefined"
-                         class="cursor-pointer" title="点击重新归类">
-                    {{ typeLabel(s.action_type) }}
-                  </ElTag>
-                </TypeGroupMenu>
-                <ElTag v-else size="small" :type="s.action_type === 'verify' ? 'warning' : undefined">
+                <!-- 类型标签只读展示；改类型 = 从右侧原子面板拖方法到卡片上（设计 §4.3） -->
+                <ElTag size="small" :type="s.action_type === 'verify' ? 'warning' : undefined">
                   {{ typeLabel(s.action_type) }}
                 </ElTag>
                 <ElTag v-if="s.source === 'manual'" size="small" type="info">手动插入</ElTag>
@@ -378,9 +403,30 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
               <ElButton size="small" text type="danger" @click.stop="removeStep(s)">删除</ElButton>
             </div>
           </div>
+          <span v-if="dragOverSid === s.id"
+                class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg text-sm font-semibold text-blue-500"
+                style="background: rgba(64,158,255,.08)">松开完成归类</span>
         </div>
       </div>
-    </ElCard>
+      </ElCard>
+
+      <!-- 右侧原子面板（可折叠；拖方法到卡片改类型，设计 §4.3） -->
+      <div class="hidden w-[280px] shrink-0 xl:block">
+        <div class="sticky top-2 rounded-lg border border-gray-100 bg-white" style="height: calc(100vh - 150px)">
+          <button v-if="!paletteCollapsed"
+                  class="absolute right-1 top-1 z-10 h-6 w-6 rounded border-none bg-transparent text-xs text-gray-400 hover:text-blue-500"
+                  title="收起面板" @click="paletteCollapsed = true">»</button>
+          <div v-show="!paletteCollapsed" class="h-full">
+            <AtomPalette />
+          </div>
+          <div v-if="paletteCollapsed"
+               class="flex h-full cursor-pointer items-center justify-center"
+               @click="paletteCollapsed = false">
+            <span class="text-xs tracking-[6px] text-gray-400" style="writing-mode: vertical-lr">原子AW ‹ 展开</span>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <StepDrawer v-if="drawerSid" :key="drawerSid" :step="steps.find((s) => s.id === drawerSid)!"
                 @close="drawerSid = null" @history="pushHist"

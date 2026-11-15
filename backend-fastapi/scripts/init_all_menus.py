@@ -271,6 +271,16 @@ ALL_MENUS = [
         "order": 1,
         "keepAlive": True,
     },
+    {
+        "id": "scenario-atoms",
+        "name": "ScenarioAtoms",
+        "title": "原子方法",
+        "path": "/scenario/atoms",
+        "type": "menu",
+        "component": "/views/scenario/atoms",
+        "parent_id": "scenario-root",
+        "order": 3,
+    },
 ]
 
 
