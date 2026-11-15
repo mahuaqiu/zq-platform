@@ -255,6 +255,11 @@ async function save() {
     await saveScenarioApi(scenarioId, {
       name: scenario.value?.name, steps: payload,
     });
+    // 保存成功后回读：本地插入的 tmp- 步骤换回服务端真实 id，
+    // 避免二次保存被 delete+insert 翻新；撤销栈随之清空（已提交的变更不再可撤）
+    scenario.value = await getScenarioDetailApi(scenarioId);
+    steps.value = scenario.value?.steps || [];
+    history.value = [];
     ElMessage.success('场景已保存');
   } catch {
     ElMessage.error('保存失败');
@@ -269,7 +274,7 @@ function onKeydown(e: KeyboardEvent) {
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     e.preventDefault(); undo();
   }
-  if (e.key === 'Escape') drawerSid.value = null;
+  if (e.key === 'Escape' && !awOpen.value && !light.value) drawerSid.value = null;
 }
 
 onMounted(async () => {
