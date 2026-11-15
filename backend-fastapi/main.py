@@ -61,6 +61,10 @@ async def lifespan(app: FastAPI):
     if is_leader:
         from core.env_machine.scheduler import reload_machine_status_after_restart
         spawn_background_task(reload_machine_status_after_restart(), name="reload-machine-status")
+
+        # 3. 场景录制超时兜底清理（仅领导权实例执行，每 2 分钟）
+        from core.scenario.cleanup import setup_scenario_scheduler
+        await setup_scenario_scheduler()
     # ========== 执行机管理模块启动初始化结束 ==========
 
     # ========== 权限缓存失效监听（所有 worker，保证多进程权限一致） ==========
