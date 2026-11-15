@@ -1,5 +1,6 @@
 <!-- apps/web-ele/src/views/scenario/record.vue -->
 <script setup lang="ts">
+import type { DebugActionParams } from '#/api/core/env-machine';
 import type { Scenario, ScenarioStep } from '#/api/core/scenario';
 
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
@@ -86,13 +87,37 @@ function switchUser(user: string) {
 }
 
 // ---- legacy 平台(iOS/Android): 先截图后动作，再 POST steps/batch ----
-async function recordLegacyStep(user: string, machineId: string,
-                                action: { action_type: string; params: Record<string, any> }) {
-  const shot = await debugDeviceActionApi(machineId, { action_type: 'screenshot', params: {} });
-  const b64 = (shot.result as any)?.screenshot_base64;
-  await requestClient.post(`/api/core/scenario/${scenarioId}/steps/batch`, {
-    steps: [{ user, action_type: action.action_type, action_params: action.params, screenshot_b64: b64 }],
-  });
+// handleDragEnd 只返回 { type, params }，不向设备派发（与 device-debug/index.vue 一致，
+// 派发由页面层完成），因此这里按「截图 → REST 下发动作 → 记录步骤」三步走。
+// 动作走 debugDeviceActionApi（与 device-debug 页 click/swipe 同通道）；
+// 不用 conn.ws.sendInput —— 那是 WS 实时指针通道，legacy 平台 realtimeInput=false 不可用。
+async function recordLegacyStep(user: string, machineId: string, action: DebugActionParams) {
+  const name = TYPE_NAMES[action.action_type] || action.action_type;
+  // ① 操作前画面：失败则该步骤丢失（仅提示不中断页面，动作仍下发保持设备与画面同步）
+  let b64: string | undefined;
+  try {
+    const shot = await debugDeviceActionApi(machineId, { action_type: 'screenshot', params: {} });
+    b64 = (shot.result as any)?.screenshot_base64;
+    if (!b64) throw new Error('empty screenshot');
+  } catch {
+    b64 = undefined;
+    ElMessage.error(`操作前截图失败，「${name}」步骤丢失`);
+  }
+  // ② 向设备派发动作（用户已在屏幕上完成手势，失败只提示不中断页面）
+  try {
+    await debugDeviceActionApi(machineId, { action_type: action.action_type, params: action.params });
+  } catch {
+    ElMessage.error(`「${name}」动作下发失败，请检查设备连接`);
+  }
+  // ③ 记录步骤（截图失败时已提示步骤丢失，跳过 POST）
+  if (!b64) return;
+  try {
+    await requestClient.post(`/api/core/scenario/${scenarioId}/steps/batch`, {
+      steps: [{ user, action_type: action.action_type, action_params: action.params, screenshot_b64: b64 }],
+    });
+  } catch {
+    ElMessage.error(`「${name}」步骤记录失败`);
+  }
 }
 
 function handlePointerDown(user: string, event: PointerEvent) {
@@ -148,11 +173,15 @@ function handleContextMenu(user: string) {
 }
 
 async function insertSnapshot() {
-  const res = await insertSnapshotApi(scenarioId);
-  if (res.errors && Object.keys(res.errors).length) {
-    ElMessage.warning(`部分设备截图失败: ${Object.keys(res.errors).join(', ')}`);
-  } else {
-    ElMessage.success('已插入步骤：一次捕获全部设备画面');
+  try {
+    const res = await insertSnapshotApi(scenarioId);
+    if (res.errors && Object.keys(res.errors).length) {
+      ElMessage.warning(`部分设备截图失败: ${Object.keys(res.errors).join(', ')}`);
+    } else {
+      ElMessage.success('已插入步骤：一次捕获全部设备画面');
+    }
+  } catch {
+    ElMessage.error('插入步骤失败，请重试');
   }
 }
 
@@ -222,7 +251,8 @@ onMounted(async () => {
     onMessage: (msg: any) => {
       if (msg?.type === 'scenario_step' && msg.data?.scenario_id === scenarioId) {
         getScenarioDetailApi(scenarioId).then((d) => {
-          steps.value = d.steps || [];
+          // 后端按 seq 升序返回，反转后最新步骤在顶部（与页面文案承诺一致）
+          steps.value = [...(d.steps || [])].reverse();
         });
       }
     },
@@ -285,6 +315,7 @@ onBeforeUnmount(() => {
       <div class="bg-black" style="height: 50vh">
         <ScreenDisplay
           v-if="activeConn"
+          :key="activeUser"
           :ref="(el: any) => { if (activeConn) activeConn.screenRef = el }"
           :screenshot-url="activeConn.ws.screenshotBase64.value"
           :screen-size="activeConn.ws.screenSize.value"
