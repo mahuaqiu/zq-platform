@@ -339,6 +339,7 @@ onBeforeUnmount(() => {
         <span class="text-xs text-gray-400">
           设备占用 · 自动续期中 · 剩余 <span class="font-mono">{{ fmt(remainingSeconds) }}</span>
         </span>
+        <ElButton type="danger" plain @click="abandonExit">放弃退出</ElButton>
         <ElButton type="danger" @click="finishSave">结束并保存</ElButton>
       </div>
     </ElCard>
