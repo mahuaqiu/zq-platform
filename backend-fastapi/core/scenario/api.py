@@ -14,7 +14,9 @@ from core.scenario.schema import (
     ScenarioDetailResponse,
     ScenarioListItem,
     ScenarioSaveRequest,
+    StepIn,
 )
+from core.websocket.consumers.base import manager
 from utils.security import get_current_user_id
 
 router = APIRouter(prefix="/scenario", tags=["场景回放"])
@@ -75,3 +77,26 @@ async def save_scenario(scenario_id: str, data: ScenarioSaveRequest, db: AsyncSe
 async def delete_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
     ok = await scenario_service.ScenarioService.abandon(db, scenario_id)
     return {"deleted": bool(ok)}
+
+
+@router.post("/{scenario_id}/steps/batch", summary="worker/前端 录制步骤回传(免鉴权白名单)")
+async def add_steps_batch(
+    scenario_id: str,
+    body: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    raw_steps = body.get("steps") or []
+    steps = [StepIn.model_validate(s) for s in raw_steps]
+    scn = await scenario_service.ScenarioService.get_by_id(db, scenario_id)
+    if not scn:
+        raise HTTPException(status_code=404, detail="场景不存在")
+    added = await scenario_service.ScenarioService.add_steps_batch(db, scenario_id, steps)
+    await manager.broadcast_to_group(
+        f"notifications_user_{scn.sys_creator_id}",
+        {
+            "type": "scenario_step",
+            "message": "录制步骤更新",
+            "data": {"scenario_id": scenario_id, "added": added},
+        },
+    )
+    return {"added": added}
