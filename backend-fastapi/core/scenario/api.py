@@ -1,13 +1,18 @@
 # core/scenario/api.py
 """场景回放路由。"""
+import io
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from core.env_machine.model import EnvMachine
+from core.scenario import exporter as scenario_exporter
 from core.scenario import service as scenario_service
 from core.scenario.schema import (
     KeepaliveResponse,
@@ -138,3 +143,32 @@ async def insert_snapshot(scenario_id: str, db: AsyncSession = Depends(get_db)):
         return await scenario_service.ScenarioService.insert_snapshot(db, scenario_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/{scenario_id}/export", summary="导出 zip(md + screenshots/)")
+async def export_scenario(scenario_id: str, db: AsyncSession = Depends(get_db)):
+    detail = await scenario_service.ScenarioService.get_detail(db, scenario_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="场景不存在")
+    steps = detail["steps"]
+    tag_by_user = {u["user"]: u["tag"] for u in detail["users_config"]}
+    detail["_tag_by_user"] = tag_by_user
+    md = scenario_exporter.render_markdown(detail, steps)
+    import base64 as b64lib
+    files: dict[str, bytes] = {}
+    for s in steps:
+        if s.get("enabled") and s.get("screenshot_url"):
+            # 从公开静态路径读回本地文件
+            rel = s["screenshot_url"].split("/scenario-shots/", 1)[-1]
+            path = (settings.SCENARIO_SCREENSHOT_PATH + "/" + rel)
+            try:
+                files[f"screenshots/step{s['seq']}.png"] = Path(path).read_bytes()
+            except FileNotFoundError:
+                pass
+    data = scenario_exporter.build_zip(md, files)
+    filename = (detail["name"] or "scenario").replace("/", "_")
+    return StreamingResponse(
+        io.BytesIO(data),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.zip"'},
+    )
