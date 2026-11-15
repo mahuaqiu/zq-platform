@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from core.scenario import api as scenario_api
 from core.scenario.schema import ScenarioCreateRequest, ScenarioSaveRequest
@@ -35,3 +36,18 @@ async def test_save_endpoint_calls_service(monkeypatch):
         db=db,
     )
     assert resp["status"] == "saved"
+
+
+async def test_save_endpoint_maps_missing_scenario_to_404(monkeypatch):
+    """save 抛 ValueError("场景不存在") 时端点应转 HTTPException 404。"""
+    db = AsyncMock()
+    async def fake_save(db_, sid, data):
+        raise ValueError("场景不存在")
+    monkeypatch.setattr(scenario_api.scenario_service.ScenarioService, "save", fake_save)
+    with pytest.raises(HTTPException) as exc_info:
+        await scenario_api.save_scenario(
+            "sid", ScenarioSaveRequest(steps=[{"user": "A", "action_type": "click"}]),
+            db=db,
+        )
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail == "场景不存在"
