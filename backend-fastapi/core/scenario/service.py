@@ -1,6 +1,5 @@
 # core/scenario/service.py
 """场景回放服务：CRUD + 状态机 + 步骤管理 + 录制会话 + 导出调度。"""
-import asyncio
 import inspect
 import uuid
 from datetime import datetime, timedelta
@@ -326,19 +325,15 @@ class ScenarioService(BaseService):
         machines = scn.machines or {}
         if not machines:
             raise ValueError("场景未占用设备")
-        # 并行截取全部设备画面；单台失败不阻断其余设备
-        users = list(machines.keys())
-        outs = await asyncio.gather(
-            *(cls._capture_machine_shot(db, machines[u]["id"]) for u in users),
-            return_exceptions=True,
-        )
+        # 逐台串行截取设备画面；单台失败不阻断其余设备。
+        # 不可并行：捕获内部共用请求级 AsyncSession，并发 db.execute 不安全。
         results = {}
         errors = {}
-        for user, out in zip(users, outs):
-            if isinstance(out, Exception):
-                errors[user] = str(out)
-            else:
-                results[user] = out
+        for user, m in machines.items():
+            try:
+                results[user] = await cls._capture_machine_shot(db, m["id"])
+            except Exception as e:
+                errors[user] = str(e)
         if not results:
             raise ValueError(f"全部设备截图失败: {errors}")
         seq = await cls._max_seq(db, scenario_id) + 1
