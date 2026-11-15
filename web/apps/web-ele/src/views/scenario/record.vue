@@ -7,6 +7,7 @@ import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, watch } f
 import { useRoute, useRouter } from 'vue-router';
 
 import { Page } from '@vben/common-ui';
+import { useTabs } from '@vben/hooks';
 
 import {
   ElButton, ElCard, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTag,
@@ -28,6 +29,7 @@ defineOptions({ name: 'ScenarioRecord' });
 
 const route = useRoute();
 const router = useRouter();
+const tabs = useTabs();
 const scenarioId = route.params.id as string;
 
 const scenario = ref<Scenario | null>(null);
@@ -249,8 +251,11 @@ function finishSave() {
   )
     .then(async () => {
       await stopRecordApi(scenarioId, true);
+      teardownLocal();
       ElMessage.success('录制已结束，设备已释放。请标注后保存场景');
-      router.push(`/scenario/edit/${scenarioId}`);
+      await router.push(`/scenario/edit/${scenarioId}`);
+      // 关掉录制标签页：页面已结束，避免标签残留（再点开也不再进入录制态）
+      await tabs.closeTabByKey(`/scenario/record/${scenarioId}`);
     })
     .catch(() => {});
 }
@@ -264,14 +269,24 @@ function abandonExit() {
       await stopRecordApi(scenarioId, true);
       // 设计 §2 状态机：放弃 → 软删，不出现在列表（与列表页 abandon 行为一致）
       await deleteScenarioApi(scenarioId);
+      teardownLocal();
       ElMessage.success('已放弃本次录制，设备已释放');
-      router.push('/scenario/list');
+      await router.push('/scenario/list');
+      await tabs.closeTabByKey(`/scenario/record/${scenarioId}`);
     })
     .catch(() => {});
 }
 
 let keepTimer: ReturnType<typeof setInterval> | null = null;
 let recTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 结束/放弃后立即停掉本页的活动（计时器/心跳/通知 WS/投屏连接），不等卸载钩子 */
+function teardownLocal() {
+  if (keepTimer) { clearInterval(keepTimer); keepTimer = null; }
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  wsNotif.value?.close?.();
+  Object.values(conns.value).forEach((c) => c.ws.disconnect());
+}
 
 // 接通 H264(MSE) 视频渲染（同 device-debug/index.vue 的 watch(videoMode) 模式）：
 // 激活连接进入 h264 模式后 ScreenDisplay 才渲染 <video>，等 nextTick ref 就绪后
@@ -290,6 +305,11 @@ watch(
 
 onMounted(async () => {
   await loadDetail();
+  // 防呆：场景已 saved（结束保存后遗留/重开的标签页）不再进入录制态，直接去编辑页
+  if (scenario.value?.status === 'saved') {
+    router.replace(`/scenario/edit/${scenarioId}`);
+    return;
+  }
   scenario.value?.users_config.forEach((u) => connectUser(u.user));
   // 心跳 + 占用倒计时
   keepTimer = setInterval(async () => {
@@ -298,7 +318,9 @@ onMounted(async () => {
       remainingSeconds.value = res.remaining_seconds;
       if (res.expired) {
         ElMessage.error('设备占用已达 30 分钟上限，设备已自动释放');
-        router.push('/scenario/list');
+        teardownLocal();
+        await router.push('/scenario/list');
+        await tabs.closeTabByKey(`/scenario/record/${scenarioId}`);
       }
     } catch { /* 网络抖动忽略，下轮重试 */ }
   }, 10_000);
@@ -319,12 +341,7 @@ onMounted(async () => {
   wsNotif.value.connect();
 });
 
-onBeforeUnmount(() => {
-  if (keepTimer) clearInterval(keepTimer);
-  if (recTimer) clearInterval(recTimer);
-  wsNotif.value?.close?.();
-  Object.values(conns.value).forEach((c) => c.ws.disconnect());
-});
+onBeforeUnmount(teardownLocal);
 </script>
 
 <template>
