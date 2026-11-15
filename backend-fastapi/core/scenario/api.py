@@ -130,3 +130,11 @@ async def stop_record(
 @router.post("/{scenario_id}/keepalive", response_model=KeepaliveResponse, summary="录制心跳(30分钟上限)")
 async def record_keepalive(scenario_id: str, db: AsyncSession = Depends(get_db)):
     return await scenario_service.ScenarioService.keepalive(db, scenario_id)
+
+
+@router.post("/{scenario_id}/insert-snapshot", summary="插入步骤(一次截取全部设备画面)")
+async def insert_snapshot(scenario_id: str, db: AsyncSession = Depends(get_db)):
+    try:
+        return await scenario_service.ScenarioService.insert_snapshot(db, scenario_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc

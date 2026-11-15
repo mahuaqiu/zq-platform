@@ -1,5 +1,6 @@
 # core/scenario/service.py
 """场景回放服务：CRUD + 状态机 + 步骤管理 + 录制会话 + 导出调度。"""
+import asyncio
 import inspect
 import uuid
 from datetime import datetime, timedelta
@@ -296,3 +297,67 @@ class ScenarioService(BaseService):
                 machine.last_keepusing_time = datetime.now()
         await db.commit()
         return {"expired": False, "remaining_seconds": max(0, remaining)}
+
+    # ---------- 插入步骤（多设备快照） ----------
+
+    @classmethod
+    async def _capture_machine_shot(cls, db: AsyncSession, machine_id: str) -> str:
+        """对单台设备执行截图 action，返回 base64。"""
+        from core.env_machine.debug_service import DebugActionService
+        from core.env_machine.schema import DebugActionRequest
+        resp = await DebugActionService.execute(
+            db, machine_id,
+            DebugActionRequest(action_type="screenshot", params={}),
+        )
+        if not resp.success:
+            raise ValueError(f"截图失败: {resp.result}")
+        b64 = (resp.result or {}).get("screenshot_base64")
+        if not b64:
+            raise ValueError("截图失败: 无截图数据")
+        return b64
+
+    @classmethod
+    async def insert_snapshot(cls, db: AsyncSession, scenario_id: str) -> dict:
+        """一次截取场景全部占用设备画面，聚合为一个 source=manual 的 screenshot 步骤。"""
+        from core.scenario.shot_store import save_screenshot
+        scn = await cls.get_by_id(db, scenario_id)
+        if not scn:
+            raise ValueError("场景不存在")
+        machines = scn.machines or {}
+        if not machines:
+            raise ValueError("场景未占用设备")
+        # 并行截取全部设备画面；单台失败不阻断其余设备
+        users = list(machines.keys())
+        outs = await asyncio.gather(
+            *(cls._capture_machine_shot(db, machines[u]["id"]) for u in users),
+            return_exceptions=True,
+        )
+        results = {}
+        errors = {}
+        for user, out in zip(users, outs):
+            if isinstance(out, Exception):
+                errors[user] = str(out)
+            else:
+                results[user] = out
+        if not results:
+            raise ValueError(f"全部设备截图失败: {errors}")
+        seq = await cls._max_seq(db, scenario_id) + 1
+        main_user = sorted(results.keys())[0]
+        main_shot = await save_screenshot(db, scenario_id, results[main_user], main_user)
+        extra = []
+        for user, b64 in results.items():
+            if user == main_user:
+                continue
+            shot = await save_screenshot(db, scenario_id, b64, user)
+            extra.append({"user": user, "shot_id": shot.id})
+        step = ScenarioStep(
+            scenario_id=scenario_id, seq=seq, user=main_user,
+            source="manual", action_type="screenshot", action_params={},
+            screenshot_id=main_shot.id, extra_shots=extra,
+            note="插入快照 · 已捕获全部设备画面",
+        )
+        db.add(step)
+        await db.commit()
+        # 返回值 extra_shots 含全部用户(主截图用户在前)，供前端展示各设备画面
+        all_shots = [{"user": main_user, "shot_id": main_shot.id}] + extra
+        return {"seq": seq, "extra_shots": all_shots, "errors": errors}
