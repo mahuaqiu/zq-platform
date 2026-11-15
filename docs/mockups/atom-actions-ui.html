@@ -1,0 +1,768 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>原子方法管理 · 编辑器拖拽交互 · UI 高保真原型 v1 · zq-platform</title>
+<style>
+/* ================= 设计令牌（对齐 scenario-replay.html v7） ================= */
+:root{
+  --p:#409EFF; --p-h:#66b1ff; --p-l:#ecf5ff; --p-b:#d9ecff;
+  --ok:#67C23A; --ok-l:#f0f9eb; --ok-b:#e1f3d8;
+  --warn:#E6A23C; --warn-l:#fdf6ec; --warn-b:#faecd8;
+  --dg:#F56C6C; --dg-l:#fef0f0; --dg-b:#fde2e2;
+  --info:#909399; --info-l:#f4f4f5; --info-b:#e9e9eb;
+  --teal:#00A6A6; --teal-l:#e6f7f7; --teal-b:#cceeee;
+  --purple:#8B5CF6; --purple-l:#f3efff; --purple-b:#e4dcfb;
+  --border:#dcdfe6; --border-l:#ebeef5; --border-ll:#f2f4f8;
+  --t1:#303133; --t2:#606266; --t3:#909399; --t4:#c0c4cc;
+  --bg:#f5f7fa; --card:#fff;
+  --sb:#131822; --sb-t:#8b93a5;
+  --mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;
+  --shadow:0 2px 12px rgba(0,0,0,.08);
+  --shadow-lg:0 8px 40px rgba(0,0,0,.18);
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:"Helvetica Neue",Helvetica,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",Arial,sans-serif;font-size:14px;color:var(--t1);background:var(--bg);overflow:hidden}
+button{font-family:inherit;cursor:pointer}
+input,textarea,select{font-family:inherit;outline:none}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:#c9cdd6;border-radius:4px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ================= 应用骨架 ================= */
+.app{display:flex;height:100vh}
+.sidebar{width:224px;background:var(--sb);display:flex;flex-direction:column;flex:none}
+.sb-logo{height:56px;display:flex;align-items:center;gap:10px;padding:0 18px;color:#fff;font-weight:600;font-size:15px;letter-spacing:.5px}
+.sb-logo .mark{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#409EFF,#2b7fd4);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;font-weight:700}
+.sb-scroll{flex:1;overflow-y:auto;padding:6px 10px 20px}
+.sb-group{color:#5d6575;font-size:12px;padding:14px 10px 6px;letter-spacing:.5px}
+.sb-item{display:flex;align-items:center;gap:10px;height:38px;padding:0 10px;border-radius:6px;color:#b7bdc9;font-size:13.5px;cursor:pointer;user-select:none;margin-bottom:2px}
+.sb-item:hover{background:rgba(255,255,255,.06);color:#e6e9ef}
+.sb-item.on{background:linear-gradient(90deg,rgba(64,158,255,.22),rgba(64,158,255,.10));color:#5aabff;font-weight:600}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.topbar{height:50px;background:#fff;border-bottom:1px solid var(--border-l);display:flex;align-items:center;padding:0 20px;gap:8px;flex:none}
+.crumb{color:var(--t3);font-size:13px}
+.crumb b{color:var(--t1);font-weight:600}
+.crumb .sep{margin:0 8px;color:var(--t4)}
+.content{flex:1;overflow:hidden;padding:14px 18px;position:relative;display:flex}
+.view{display:none;flex:1;min-width:0;overflow:hidden}
+.view.show{display:flex;flex-direction:column}
+
+/* ================= 通用组件 ================= */
+.card{background:var(--card);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.04);border:1px solid var(--border-ll)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 15px;border-radius:4px;border:1px solid var(--border);background:#fff;color:var(--t2);font-size:13.5px;transition:.15s;white-space:nowrap}
+.btn:hover{color:var(--p);border-color:var(--p-b);background:var(--p-l)}
+.btn.pri{background:var(--p);border-color:var(--p);color:#fff}
+.btn.pri:hover{background:var(--p-h);border-color:var(--p-h)}
+.btn.dg{color:var(--dg);border-color:var(--dg-b);background:var(--dg-l)}
+.btn.dg:hover{background:var(--dg);border-color:var(--dg);color:#fff}
+.btn.sm{height:26px;padding:0 11px;font-size:12.5px;border-radius:4px}
+.btn.text{border:none;background:none;color:var(--p);padding:0 6px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.input{height:32px;border:1px solid var(--border);border-radius:4px;padding:0 10px;font-size:13.5px;color:var(--t1);background:#fff}
+.input:focus{border-color:var(--p)}
+.tag{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:4px;font-size:12px;border:1px solid transparent;white-space:nowrap}
+.tag.blue{background:var(--p-l);color:var(--p);border-color:var(--p-b)}
+.tag.orange{background:var(--warn-l);color:var(--warn);border-color:var(--warn-b)}
+.tag.gray{background:var(--info-l);color:var(--info);border-color:var(--info-b)}
+.tag.green{background:var(--ok-l);color:var(--ok);border-color:var(--ok-b)}
+.tag.teal{background:var(--teal-l);color:var(--teal);border-color:var(--teal-b)}
+.mono{font-family:var(--mono);font-size:12.5px}
+
+/* 开关 */
+.sw{width:36px;height:20px;border-radius:10px;background:#dcdfe6;position:relative;cursor:pointer;transition:.2s;flex:none;border:none}
+.sw::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:2px;left:2px;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.sw.on{background:var(--p)}
+.sw.on::after{left:18px}
+
+/* 模态 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:100}
+.mask.show{display:flex}
+.modal{background:#fff;border-radius:10px;box-shadow:var(--shadow-lg);width:640px;max-height:86vh;display:flex;flex-direction:column;overflow:hidden}
+.modal.sm{width:460px}
+.modal.wide{width:880px}
+.m-head{height:52px;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid var(--border-l);font-weight:600;font-size:15px;flex:none}
+.m-head .x{margin-left:auto;width:28px;height:28px;border:none;background:none;color:var(--t3);font-size:18px;border-radius:4px}
+.m-head .x:hover{background:var(--info-l);color:var(--t1)}
+.m-body{padding:18px 20px;overflow-y:auto;flex:1}
+.m-foot{height:60px;display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 20px;border-top:1px solid var(--border-l);flex:none}
+.form-row{margin-bottom:14px}
+.form-row label{display:block;font-size:13px;color:var(--t2);margin-bottom:6px}
+.form-row label .req{color:var(--dg);margin-left:2px}
+.form-row .input,.form-row select,.form-row textarea{width:100%}
+textarea{border:1px solid var(--border);border-radius:4px;padding:8px 10px;font-size:13px;resize:vertical}
+
+/* Toast */
+#toasts{position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:200;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toast{background:#fff;border:1px solid var(--ok-b);color:var(--ok);padding:9px 18px;border-radius:6px;box-shadow:var(--shadow);font-size:13.5px;display:flex;gap:8px;align-items:center;animation:tin .25s}
+.toast.info{border-color:var(--p-b);color:var(--p)}
+@keyframes tin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+
+/* ================= 视图A：原子方法管理页 ================= */
+.atoms-wrap{flex:1;display:flex;flex-direction:column;min-height:0}
+.atoms-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.stat-chip{margin-left:auto;color:var(--t3);font-size:13px}
+.stat-chip b{color:var(--t1)}
+.atoms-body{flex:1;overflow-y:auto}
+.grp-block{margin-bottom:10px}
+.grp-head{display:flex;align-items:center;gap:8px;padding:9px 14px;background:var(--border-ll);border:1px solid var(--border-l);border-radius:8px 8px 0 0;cursor:pointer;user-select:none}
+.grp-block.collapsed .grp-head{border-radius:8px}
+.grp-head .caret{color:var(--t3);font-size:12px;transition:.15s;display:inline-block}
+.grp-block.collapsed .caret{transform:rotate(-90deg)}
+.grp-head b{font-size:13.5px}
+.grp-head .cnt{color:var(--t3);font-size:12px}
+.grp-block.collapsed .grp-rows{display:none}
+.grp-rows{border:1px solid var(--border-l);border-top:none;border-radius:0 0 8px 8px;overflow:hidden}
+.atom-row{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--border-ll);background:#fff}
+.atom-row:last-child{border-bottom:none}
+.atom-row:hover{background:#fafcff}
+.atom-row .code{font-family:var(--mono);font-size:12.5px;color:var(--t2);width:210px;flex:none}
+.atom-row .name{font-size:13.5px;font-weight:500;width:150px;flex:none}
+.atom-row .desc{color:var(--t3);font-size:12.5px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.atom-row .ops{display:flex;align-items:center;gap:6px;flex:none;opacity:.35;transition:.15s}
+.atom-row:hover .ops{opacity:1}
+.ops .mini{width:22px;height:22px;border:1px solid var(--border);border-radius:4px;background:#fff;color:var(--t3);font-size:12px;line-height:1}
+.ops .mini:hover{color:var(--p);border-color:var(--p-b)}
+.ops .mini:disabled{opacity:.35;cursor:not-allowed}
+.ops .mini:hover.dg{color:var(--dg);border-color:var(--dg-b)}
+.src-tag{font-size:11px;color:var(--t4);border:1px dashed var(--border);padding:1px 6px;border-radius:4px;flex:none}
+
+/* 导入弹窗 */
+.seg{display:inline-flex;background:var(--info-l);border-radius:6px;padding:3px;margin-bottom:14px}
+.seg button{border:none;background:none;height:28px;padding:0 14px;border-radius:4px;font-size:13px;color:var(--t2)}
+.seg button.on{background:#fff;color:var(--p);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.dropzone{border:1.5px dashed var(--border);border-radius:8px;padding:26px;text-align:center;color:var(--t3);font-size:13px;background:#fafbfc}
+.dropzone.hot{border-color:var(--p);background:var(--p-l);color:var(--p)}
+.dropzone b{color:var(--p)}
+.parse-preview{margin-top:12px;background:var(--ok-l);border:1px solid var(--ok-b);color:var(--ok);border-radius:6px;padding:10px 14px;font-size:13px;display:none}
+.parse-preview.show{display:block}
+.parse-preview .mono{color:var(--ok)}
+
+/* ================= 视图B：编辑器 ================= */
+.ed-topbar{height:48px;background:#fff;border:1px solid var(--border-l);border-radius:8px;display:flex;align-items:center;padding:0 14px;gap:10px;margin-bottom:10px;flex:none}
+.ed-title{font-weight:600;font-size:14.5px}
+.ed-tools{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex:none}
+.ed-main{flex:1;display:flex;gap:10px;min-height:0}
+.tl-card{flex:1;min-width:0;background:#fff;border:1px solid var(--border-l);border-radius:8px;overflow-y:auto;position:relative;padding:14px 10px 40px}
+/* git 树（沿用 v7 语言：中央主干 + 泳道） */
+.tl-lane{position:relative;min-height:64px;margin-bottom:2px}
+.tl-trunk{position:absolute;left:50%;top:0;bottom:0;width:8px;border-radius:4px;transform:translateX(-50%)}
+.tl-head{display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 0 4px;position:sticky;top:-14px;z-index:5}
+.tl-head .chip{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid var(--border-l);border-radius:14px;padding:3px 10px;font-size:12.5px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.ubit{width:20px;height:20px;border-radius:50%;color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+.step-card{position:relative;display:flex;flex-direction:column;gap:5px;background:#fff;border:1px solid var(--border-l);border-radius:8px;padding:8px 10px;box-shadow:0 1px 3px rgba(0,0,0,.05);cursor:pointer;transition:box-shadow .15s,border-color .15s}
+.step-card.left{margin-right:auto;width:calc(50% - 56px)}
+.step-card.right{margin-left:auto;width:calc(50% - 56px)}
+.step-card:hover{box-shadow:var(--shadow);border-color:var(--p-b)}
+.step-card.is-verify{border-color:var(--warn-b);background:#fffdf7}
+.sc-thumb{height:74px;border-radius:5px;background:linear-gradient(135deg,#e8f1fd,#f4f8fd);border:1px solid var(--border-ll);display:flex;align-items:center;justify-content:center;color:var(--t4);font-size:12px}
+.sc-line1{display:flex;align-items:center;gap:6px}
+.sc-seq{font-family:var(--mono);font-size:11.5px;color:var(--t4)}
+.sc-tag{cursor:default}
+.sc-content{font-size:12.5px;color:var(--t2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-hover{position:absolute;top:-12px;right:8px;display:none;gap:4px;background:#fff;border:1px solid var(--border-l);border-radius:6px;padding:3px 5px;box-shadow:var(--shadow);z-index:6}
+.step-card:hover .sc-hover{display:flex}
+.sc-hover button{border:none;background:none;font-size:12px;color:var(--t2);padding:2px 5px;border-radius:4px}
+.sc-hover button:hover{background:var(--p-l);color:var(--p)}
+.sc-hover button.dg:hover{background:var(--dg-l);color:var(--dg)}
+
+/* 拖拽态 */
+.step-card.droppable{outline:2px dashed var(--p-b);outline-offset:2px}
+.step-card.drag-over{border-color:var(--p);outline:2px solid var(--p);outline-offset:2px;background:var(--p-l)}
+.step-card.drag-over::after{content:"松开完成归类";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(64,158,255,.08);color:var(--p);font-weight:600;font-size:13px;border-radius:8px;z-index:7}
+
+/* 右侧原子面板 */
+.atom-panel{width:280px;flex:none;background:#fff;border:1px solid var(--border-l);border-radius:8px;display:flex;flex-direction:column;min-height:0}
+.ap-head{padding:10px 12px 8px;border-bottom:1px solid var(--border-l);flex:none}
+.ap-title{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13.5px;margin-bottom:8px}
+.ap-title .collapse-btn{margin-left:auto;border:none;background:none;color:var(--t3);font-size:12px;cursor:pointer}
+.ap-title .collapse-btn:hover{color:var(--p)}
+.ap-search{width:100%;height:28px;border:1px solid var(--border);border-radius:6px;padding:0 8px;font-size:12.5px}
+.ap-body{flex:1;overflow-y:auto;padding:6px 8px 12px}
+.ap-grp{margin-bottom:4px}
+.ap-grp-head{display:flex;align-items:center;gap:6px;padding:6px 6px 4px;font-size:12.5px;color:var(--t2);cursor:pointer;user-select:none;font-weight:600}
+.ap-grp-head .caret{font-size:10px;color:var(--t4);transition:.15s;display:inline-block}
+.ap-grp.collapsed .caret{transform:rotate(-90deg)}
+.ap-grp.collapsed .ap-items{display:none}
+.ap-item{display:flex;flex-direction:column;gap:2px;padding:7px 10px 6px;border-radius:8px;cursor:grab;user-select:none;background:#fff;border:1px solid var(--border-l);box-shadow:0 1px 2px rgba(0,0,0,.04);transition:.15s;margin-bottom:6px}
+.ap-item:hover{border-color:var(--p-b);box-shadow:0 2px 8px rgba(64,158,255,.15);transform:translateY(-1px)}
+.ap-item:active{cursor:grabbing}
+.ap-item .row1{display:flex;align-items:center;gap:6px}
+.ap-item .grip{color:var(--t4);font-size:11px;flex:none}
+.ap-item .nm{font-size:13px;font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-item .badge{font-size:10px;padding:1px 6px;border-radius:8px;flex:none;background:var(--warn-l);color:var(--warn);border:1px solid var(--warn-b)}
+.ap-item .cd{font-family:var(--mono);font-size:10.5px;color:var(--t4);padding-left:17px}
+.ap-item.is-verify{border-left:3px solid var(--warn);background:#fffdf7}
+.ap-item.is-verify .nm{color:var(--warn)}
+.ap-item.dragging{opacity:.4}
+.ap-empty{text-align:center;color:var(--t4);font-size:12.5px;padding:20px 0}
+.ap-panel-collapsed{width:44px}
+.ap-panel-collapsed .ap-head,.ap-panel-collapsed .ap-body{display:none}
+.ap-panel-collapsed{position:relative}
+.ap-collapsed-tip{position:absolute;top:12px;left:50%;transform:translateX(-50%);writing-mode:vertical-lr;letter-spacing:4px;color:var(--t3);font-size:12px;cursor:pointer}
+
+/* 插入AW弹窗（重做） */
+.ins-body{display:flex;gap:14px;min-height:380px}
+.ins-left{width:300px;flex:none;border:1px solid var(--border-l);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+.ins-left .ap-head{border-bottom:1px solid var(--border-l)}
+.ins-left .ap-body{background:#fff}
+.ins-right{flex:1;display:flex;flex-direction:column;gap:12px;min-width:0}
+.drop-slot{border:1.5px dashed var(--border);border-radius:8px;min-height:64px;display:flex;align-items:center;justify-content:center;gap:10px;color:var(--t4);font-size:13.5px;background:#fafbfc;transition:.15s}
+.drop-slot.hot{border-color:var(--p);background:var(--p-l);color:var(--p)}
+.drop-slot.filled{border-style:solid;border-color:var(--p-b);background:var(--p-l);color:var(--t1)}
+.drop-slot .picked{display:flex;align-items:center;gap:8px;font-weight:600}
+.param-form{border:1px solid var(--border-l);border-radius:8px;padding:14px 16px;flex:1;overflow-y:auto}
+.param-form .ph{font-size:12px;color:var(--t4);margin-bottom:10px}
+.ins-users{display:flex;align-items:center;gap:8px}
+.ins-users .u-pick{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:14px;padding:3px 10px;font-size:12.5px;cursor:pointer}
+.ins-users .u-pick.on{border-color:var(--p);background:var(--p-l);color:var(--p);font-weight:600}
+
+/* 原型说明条 */
+.hint{background:var(--teal-l);border:1px solid var(--teal-b);color:var(--teal);border-radius:8px;padding:8px 14px;font-size:12.5px;margin-bottom:10px;flex:none;display:flex;gap:8px;align-items:center}
+.hint b{font-weight:700}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ================= 侧栏 ================= -->
+  <aside class="sidebar">
+    <div class="sb-logo"><span class="mark">Z</span>测试平台<small>zq-platform</small></div>
+    <div class="sb-scroll">
+      <div class="sb-group">测试管理</div>
+      <div class="sb-item">📋 任务看板</div>
+      <div class="sb-item">🗂 用例管理</div>
+      <div class="sb-group">场景回放</div>
+      <div class="sb-item" data-nav="ed">🎬 场景列表</div>
+      <div class="sb-item">⏺ 录制场景</div>
+      <div class="sb-item on" data-nav="atoms">🧩 原子方法</div>
+      <div class="sb-group">环境</div>
+      <div class="sb-item">🖥 设备管理</div>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb" id="crumb">场景回放 <span class="sep">/</span> <b id="crumb-now">原子方法</b></div>
+    </div>
+
+    <div class="content">
+      <!-- ================================================== -->
+      <!-- 视图A：原子方法管理页                                 -->
+      <!-- ================================================== -->
+      <section class="view show" id="view-atoms">
+        <div class="atoms-wrap">
+          <div class="atoms-toolbar">
+            <input class="input" id="atom-search" placeholder="搜索 code / 中文名" style="width:240px">
+            <button class="btn pri" onclick="openImport()">⬆ 导入 AW YAML</button>
+            <span style="color:var(--t4);font-size:12px">方法清单以 YAML 导入为唯一写入口</span>
+            <div class="stat-chip">共 <b>7</b> 组 · <b>42</b> 个方法 · 验证类 <b>8</b></div>
+          </div>
+          <div class="atoms-body" id="atoms-body"><!-- JS 渲染 --></div>
+        </div>
+      </section>
+
+      <!-- ================================================== -->
+      <!-- 视图B：场景编辑器（拖拽交互）                          -->
+      <!-- ================================================== -->
+      <section class="view" id="view-ed">
+        <div class="hint">💡 <b>交互说明：</b>从右侧原子面板<b>拖动方法到卡片上</b>＝改类型/归类（验证类自动转 verify 断言步骤，Ctrl+Z 可撤销）；<b>「插入AW」弹窗</b>内同样支持拖放选定方法后填参数。</div>
+        <div class="ed-topbar">
+          <button class="btn sm" onclick="nav('atoms')">← 返回</button>
+          <span class="ed-title"> Meeting 等候室场景</span>
+          <span class="tag blue">userA · web</span><span class="tag green">userB · windows</span>
+          <span class="tag green">已保存</span>
+          <div style="margin-left:auto;display:flex;gap:8px">
+            <button class="btn sm" onclick="openModal('mInsert')">插入AW</button>
+            <button class="btn sm">撤销</button>
+            <button class="btn sm">导出步骤</button>
+            <button class="btn sm pri">保存</button>
+          </div>
+        </div>
+        <div class="ed-tools">
+          <span style="color:var(--t3);font-size:13px">筛选：</span>
+          <span class="tag blue">全部</span><span class="tag gray">userA</span><span class="tag gray">userB</span><span class="tag gray">已禁用</span>
+          <input class="input" placeholder="步骤搜索" style="width:200px;margin-left:auto">
+        </div>
+        <div class="ed-main">
+          <!-- 中央 git 树 -->
+          <div class="tl-card" id="timeline">
+            <div class="tl-lane">
+              <div class="tl-trunk" style="background:var(--p)"></div>
+              <div class="tl-head"><span class="chip"><span class="ubit" style="background:var(--p)">A</span> userA · web · web-01</span></div>
+              <div class="step-card left" data-code="ocr_click" data-content="「快速会议」" style="margin-top:10px">
+                <div class="sc-thumb">🖼 操作前截图</div>
+                <div class="sc-line1"><span class="sc-seq">01</span><span class="ubit" style="background:var(--p)">A</span><span class="tag blue sc-tag" data-role="tag">点击OCR文字</span></div>
+                <div class="sc-content">「快速会议」</div>
+                <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+              </div>
+              <div class="step-card right" data-code="click" data-content="坐标 320,540">
+                <div class="sc-thumb">🖼 操作前截图</div>
+                <div class="sc-line1"><span class="sc-seq">02</span><span class="ubit" style="background:var(--p)">A</span><span class="tag blue sc-tag" data-role="tag">点击坐标</span></div>
+                <div class="sc-content">坐标 320,540</div>
+                <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+              </div>
+            </div>
+            <div class="tl-lane">
+              <div class="tl-trunk" style="background:var(--ok)"></div>
+              <div class="tl-head"><span class="chip"><span class="ubit" style="background:var(--ok)">B</span> userB · windows · win-01</span></div>
+              <div class="step-card left" data-code="activate_window" data-content="华为云会议">
+                <div class="sc-thumb">🖼 操作前截图</div>
+                <div class="sc-line1"><span class="sc-seq">03</span><span class="ubit" style="background:var(--ok)">B</span><span class="tag green sc-tag" data-role="tag">激活窗口</span></div>
+                <div class="sc-content">华为云会议</div>
+                <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+              </div>
+              <div class="step-card right" data-code="ocr_input" data-content="「会议主题」→ 季度评审">
+                <div class="sc-thumb">🖼 操作前截图</div>
+                <div class="sc-line1"><span class="sc-seq">04</span><span class="ubit" style="background:var(--ok)">B</span><span class="tag blue sc-tag" data-role="tag">OCR输入</span></div>
+                <div class="sc-content">「会议主题」→ 季度评审</div>
+                <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+              </div>
+              <div class="step-card left" data-code="cmd_exec" data-content="@tools/start_rec.sh">
+                <div class="sc-thumb">🖼 操作前截图</div>
+                <div class="sc-line1"><span class="sc-seq">05</span><span class="ubit" style="background:var(--ok)">B</span><span class="tag gray sc-tag" data-role="tag">命令行</span></div>
+                <div class="sc-content">@tools/start_rec.sh</div>
+                <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 右侧原子面板 -->
+          <div class="atom-panel" id="ap">
+            <div class="ap-head">
+              <div class="ap-title">🧩 原子AW
+                <span class="tag gray" style="font-size:10.5px">42</span>
+                <button class="collapse-btn" onclick="togglePanel()">收起 »</button>
+              </div>
+              <input class="ap-search" id="ap-search" placeholder="搜索方法 / code…">
+            </div>
+            <div class="ap-body" id="ap-body"><!-- JS 渲染 --></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 导入 AW YAML 弹窗 ================= -->
+<div class="mask" id="mImport">
+  <div class="modal wide">
+    <div class="m-head">导入 AW YAML<button class="x" onclick="closeModal('mImport')">×</button></div>
+    <div class="m-body">
+      <div class="seg">
+        <button class="on" onclick="segPick(this,'seg-file')">上传文件</button>
+        <button onclick="segPick(this,'seg-paste')">粘贴文本</button>
+      </div>
+      <div id="seg-file">
+        <div class="dropzone" id="dz">将 <b>.yaml / .yml</b> 文件拖到这里，或 <b style="cursor:pointer" onclick="fakeParse()">点击选择</b><br><span style="font-size:12px">由 testcase 工程 aw 脚本生成（格式契约见设计文档 §2）</span></div>
+      </div>
+      <div id="seg-paste" style="display:none">
+        <textarea rows="8" class="mono" style="width:100%" placeholder="粘贴 AW YAML 内容…"></textarea>
+      </div>
+      <div class="parse-preview" id="parse-ok">
+        ✅ 解析成功：<b>7</b> 组 · <b>42</b> 个方法 &nbsp;·&nbsp; 本次导入 <span class="mono">新增 3 · 更新 39</span>（人工排序与启停状态保留不变）
+      </div>
+    </div>
+    <div class="m-foot">
+      <button class="btn" onclick="closeModal('mImport')">取消</button>
+      <button class="btn pri" id="btn-do-import" disabled onclick="doImport()">确认导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= 插入AW弹窗（重做：分组+搜索+拖放选定） ================= -->
+<div class="mask" id="mInsert">
+  <div class="modal wide">
+    <div class="m-head">插入 AW 步骤<button class="x" onclick="closeModal('mInsert')">×</button></div>
+    <div class="m-body">
+      <div class="ins-body">
+        <!-- 左：分组+搜索方法列表（可拖） -->
+        <div class="ins-left">
+          <div class="ap-head">
+            <div class="ap-title" style="margin-bottom:8px">选择方法</div>
+            <input class="ap-search" id="ins-search" placeholder="搜索方法 / code…">
+          </div>
+          <div class="ap-body" id="ins-body"><!-- JS 渲染 --></div>
+        </div>
+        <!-- 右：落点槽 + 参数表单 -->
+        <div class="ins-right">
+          <div class="drop-slot" id="slot">
+            <span id="slot-hint">⬅ 从左侧把方法<b>拖到这里</b>（或单击方法直接选定）</span>
+            <span class="picked" id="slot-picked" style="display:none"></span>
+          </div>
+          <div class="param-form">
+            <div class="ph">参数表单由该 AW 导入的 <b>params</b> 驱动 —— 每个 AW 字段不一样（未配置 params 的 AW 回退通用参数区）</div>
+            <div id="dyn-params"><div class="ap-empty" style="padding:14px 0">← 先在左侧拖入或单击选定一个方法</div></div>
+            <div class="form-row" style="margin-top:10px"><label>备注</label><textarea rows="2" placeholder="一句话意图补充（选填）"></textarea></div>
+          </div>
+          <div class="ins-users">
+            <span style="color:var(--t2);font-size:13px">归属用户：</span>
+            <span class="u-pick on"><span class="ubit" style="background:var(--p)">A</span> userA</span>
+            <span class="u-pick"><span class="ubit" style="background:var(--ok)">B</span> userB</span>
+            <span style="color:var(--t4);font-size:12px;margin-left:auto">插入到时间线末尾，可 ↑↓ 调序</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="m-foot">
+      <button class="btn" onclick="closeModal('mInsert')">取消</button>
+      <button class="btn pri" onclick="doInsert()">插入步骤</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+/* ============================================================
+   数据：与 docs/aw-actions.yaml 同源（演示取子集，完整 42 项）
+   ============================================================ */
+const DATA = {
+  groups: [
+    {key:'click',label:'点击'},{key:'input',label:'输入'},{key:'gesture',label:'手势 / 按键'},
+    {key:'verify',label:'验证'},{key:'system',label:'应用 / 系统'},{key:'windows',label:'Windows 系统'},
+    {key:'data',label:'数据获取'},
+  ],
+  actions: [
+    {code:'ocr_click',name:'点击OCR文字',category:'click',verify:false,desc:'OCR 识别并点击命中的文字'},
+    {code:'image_click',name:'点击图片',category:'click',verify:false,desc:'图像模板匹配并点击'},
+    {code:'ocr_click_same_row_text',name:'点击同行文字',category:'click',verify:false,desc:'点击锚点文本同一行的目标文本'},
+    {code:'click',name:'点击坐标',category:'click',verify:false,desc:'按坐标点击'},
+    {code:'right_click',name:'右键点击',category:'click',verify:false,desc:'按坐标右键点击（桌面端）'},
+    {code:'double_click',name:'坐标双击',category:'click',verify:false,desc:'按坐标双击'},
+    {code:'ocr_input',name:'OCR输入',category:'input',verify:false,desc:'OCR 定位标签后输入内容'},
+    {code:'input',name:'坐标输入',category:'input',verify:false,desc:'先点击指定坐标再输入文本'},
+    {code:'paste',name:'粘贴文本',category:'input',verify:false,desc:'剪贴板 Ctrl+V 粘贴'},
+    {code:'swipe',name:'滑动',category:'gesture',verify:false,desc:'从起点滑动到终点'},
+    {code:'scroll',name:'滚轮滚动',category:'gesture',verify:false,desc:'滚轮滚动，正下负上'},
+    {code:'press',name:'按键',category:'gesture',verify:false,desc:'按键操作（Enter/Escape…）'},
+    {code:'move',name:'移动鼠标',category:'gesture',verify:false,desc:'移动鼠标到坐标（桌面端）'},
+    {code:'ocr_move',name:'OCR定位移动',category:'gesture',verify:false,desc:'OCR 定位后移动鼠标'},
+    {code:'ocr_wait',name:'等待文字出现',category:'verify',verify:true,desc:'等待目标文字出现'},
+    {code:'ocr_assert',name:'断言文字',category:'verify',verify:true,desc:'断言文字存在/不存在'},
+    {code:'ocr_exist',name:'文字存在检查',category:'verify',verify:true,desc:'检查文字是否存在'},
+    {code:'image_wait',name:'等待图片出现',category:'verify',verify:true,desc:'等待模板图像出现'},
+    {code:'image_assert',name:'断言图片',category:'verify',verify:true,desc:'断言模板图像存在/不存在'},
+    {code:'image_exist',name:'图片存在检查',category:'verify',verify:true,desc:'检查模板图像是否存在'},
+    {code:'ocr_check_same_row_text',name:'同行文字检查',category:'verify',verify:true,desc:'检查同行目标文本存在'},
+    {code:'ocr_check_same_row_image',name:'同行图片检查',category:'verify',verify:true,desc:'检查同行目标图片存在'},
+    {code:'start_app',name:'拉起APP',category:'system',verify:false,desc:'启动应用'},
+    {code:'stop_app',name:'停止APP',category:'system',verify:false,desc:'关闭应用'},
+    {code:'cmd_exec',name:'命令行',category:'system',verify:false,desc:'宿主机执行命令'},
+    {code:'navigate',name:'打开网页',category:'system',verify:false,desc:'导航到 URL（Web）'},
+    {code:'wait',name:'等待',category:'system',verify:false,desc:'固定等待'},
+    {code:'new_page',name:'新建标签页',category:'system',verify:false,desc:'新建空白标签页（Web）'},
+    {code:'switched_page',name:'切换标签页',category:'system',verify:false,desc:'切换指定标签页（Web）'},
+    {code:'close_page',name:'关闭标签页',category:'system',verify:false,desc:'关闭当前页面（Web）'},
+    {code:'activate_window',name:'激活窗口',category:'windows',verify:false,desc:'激活指定窗口'},
+    {code:'set_resolution',name:'设置分辨率',category:'windows',verify:false,desc:'设置显示器分辨率（Windows）'},
+    {code:'set_volume',name:'设置音量',category:'windows',verify:false,desc:'设置系统音量 0-100（Windows）'},
+    {code:'audio_device',name:'音频设备',category:'windows',verify:false,desc:'启用/停用音频设备（Windows）'},
+    {code:'ocr_get_text',name:'获取屏幕文字',category:'data',verify:false,desc:'识别屏幕文字（取值用）'},
+    {code:'ocr_get_position',name:'获取文字坐标',category:'data',verify:false,desc:'获取文字坐标列表'},
+    {code:'image_get_position',name:'获取图片坐标',category:'data',verify:false,desc:'获取图片坐标列表'},
+  ],
+};
+const NAME = Object.fromEntries(DATA.actions.map(a=>[a.code,a.name]));
+const VERIFY = new Set(DATA.actions.filter(a=>a.verify).map(a=>a.code));
+
+/* 每-AW 参数（与 docs/aw-actions.yaml 的 params 同源；导入后由 params_schema 驱动） */
+const p=(key,label,type,req=0,opts=null)=>({key,label,type,req,opts});
+const PARAMS = {
+  ocr_click:[p('target','目标文字','string',1),p('match_mode','匹配模式','enum',0,['exact','contains','regex']),p('timeout','超时(ms)','int'),p('click_duration','点击时长(ms，>0 长按)','int'),p('index','第几个匹配','int')],
+  image_click:[p('tpl','模板图片','string',1),p('threshold','匹配阈值(0-1)','number'),p('timeout','超时(ms)','int')],
+  ocr_click_same_row_text:[p('anchor_text','锚点文字','string',1),p('target_text','同行目标文字','string',1),p('anchor_index','锚点第几个匹配','int'),p('target_index','目标第几个匹配','int'),p('row_tolerance','行容差(px)','string')],
+  click:[p('x','X 坐标','int',1),p('y','Y 坐标','int',1),p('click_duration','点击时长(ms)','int')],
+  right_click:[p('x','X 坐标','int',1),p('y','Y 坐标','int',1)],
+  double_click:[p('x','X 坐标','int',1),p('y','Y 坐标','int',1)],
+  ocr_input:[p('target','定位文字标签','string',1),p('value','输入内容','string',1),p('match_mode','匹配模式','enum',0,['exact','contains','regex'])],
+  input:[p('x','X 坐标','int'),p('y','Y 坐标','int'),p('value','输入内容','string',1)],
+  paste:[p('value','粘贴内容','string',1)],
+  swipe:[p('from_x','起点 X','int',1),p('from_y','起点 Y','int',1),p('to_x','终点 X','int',1),p('to_y','终点 Y','int',1),p('duration','持续时长(ms)','int'),p('steps','轨迹步数(默认5)','int')],
+  scroll:[p('x','滚动位置 X','int',1),p('y','滚动位置 Y','int',1),p('value','齿格数(正下负上)','int')],
+  press:[p('value','键名(Enter/Escape…)','string',1)],
+  move:[p('x','X 坐标','int',1),p('y','Y 坐标','int',1)],
+  ocr_move:[p('target','目标文字','string',1),p('match_mode','匹配模式','enum',0,['exact','contains','regex'])],
+  image_move:[p('tpl','模板图片','string',1),p('threshold','匹配阈值(0-1)','number')],
+  ocr_wait:[p('target','目标文字','string',1),p('timeout','超时(ms，默认5000)','int')],
+  ocr_assert:[p('target','目标文字','string',1),p('negate','断言不存在','bool')],
+  ocr_exist:[p('target','目标文字','string',1)],
+  image_wait:[p('tpl','模板图片','string',1),p('threshold','匹配阈值(0-1)','number')],
+  image_assert:[p('tpl','模板图片','string',1),p('negate','断言不存在','bool')],
+  image_exist:[p('tpl','模板图片','string',1)],
+  ocr_check_same_row_text:[p('anchor_text','锚点文字','string',1),p('target_text','同行目标文字','string',1)],
+  ocr_check_same_row_image:[p('anchor_text','锚点文字','string',1),p('tpl','同行模板图片','string',1)],
+  start_app:[p('value','应用标识','string',1),p('proxy','代理(仅Web)','string')],
+  stop_app:[p('value','应用标识','string',1)],
+  cmd_exec:[p('value','命令','string',1),p('background','后台执行','bool')],
+  navigate:[p('value','URL','string',1)],
+  wait:[p('value','等待时长(ms)','int',1)],
+  new_page:[],
+  switched_page:[p('value','页签序号','int',1)],
+  close_page:[],
+  activate_window:[p('value','窗口标题/类名','string',1),p('match_by','匹配方式','enum',0,['title','class']),p('name','进程exe过滤','string')],
+  set_resolution:[p('width','宽','int',1),p('height','高','int',1),p('monitor_index','显示器索引(0=主屏)','int')],
+  set_volume:[p('value','音量(0-100)','int',1)],
+  audio_device:[p('device','设备名称','string',1),p('state','状态','enum',1,['enable','disabled'])],
+  ocr_get_text:[p('region','裁剪区域','string')],
+  ocr_get_position:[p('target','目标文字','string',1)],
+  image_get_position:[p('tpl','模板图片','string',1)],
+};
+
+/* 按 params 渲染动态表单：string→文本 / int·number→数字 / bool→开关 / enum→下拉 */
+function renderDynForm(code){
+  const box=document.getElementById('dyn-params');
+  if(!box) return;
+  const ps=PARAMS[code];
+  if(!ps){ box.innerHTML='<div class="ap-empty" style="padding:14px 0">该 AW 未配置 params —— 回退通用参数区（key/value 编辑）</div>'; return; }
+  if(!ps.length){ box.innerHTML='<div class="ap-empty" style="padding:14px 0">该 AW 无参数（如 new_page / close_page），直接插入即可</div>'; return; }
+  box.innerHTML=ps.map(pm=>{
+    let ctrl;
+    if(pm.type==='enum') ctrl=`<select class="input">${pm.opts.map(o=>`<option>${o}</option>`).join('')}</select>`;
+    else if(pm.type==='bool') ctrl=`<label style="display:flex;align-items:center;gap:8px"><span class="sw" onclick="this.classList.toggle('on')"></span><span style="font-size:12px;color:var(--t3)">${pm.label}</span></label>`;
+    else ctrl=`<input class="input" type="${pm.type==='string'?'text':'number'}" placeholder="${pm.label}" ${pm.req?'':''}>`;
+    return pm.type==='bool'
+      ? `<div class="form-row">${ctrl}</div>`
+      : `<div class="form-row"><label>${pm.label}${pm.req?'<span class="req">*</span>':''}</label>${ctrl}</div>`;
+  }).join('');
+}
+
+/* ============ 通用：导航 / toast / 模态 ============ */
+function nav(v){
+  document.querySelectorAll('.view').forEach(el=>el.classList.remove('show'));
+  document.getElementById('view-'+v).classList.add('show');
+  const sb = v==='atoms'?'原子方法':'场景列表';
+  document.getElementById('crumb-now').textContent = sb;
+  document.querySelectorAll('.sb-item[data-nav]').forEach(el=>{
+    el.classList.toggle('on', el.dataset.nav===v);
+  });
+}
+document.querySelectorAll('.sb-item[data-nav]').forEach(el=>el.addEventListener('click',()=>nav(el.dataset.nav)));
+
+function toast(msg, info){
+  const t=document.createElement('div');
+  t.className='toast'+(info?' info':'');
+  t.innerHTML=(info?'ℹ️':'✅')+msg;
+  document.getElementById('toasts').appendChild(t);
+  setTimeout(()=>t.remove(), 2600);
+}
+function openModal(id){document.getElementById(id).classList.add('show')}
+function closeModal(id){document.getElementById(id).classList.remove('show')}
+function segPick(btn, showId){
+  btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.remove('on'));
+  btn.classList.add('on');
+  document.getElementById('seg-file').style.display = showId==='seg-file'?'':'none';
+  document.getElementById('seg-paste').style.display = showId==='seg-paste'?'':'none';
+}
+
+/* ============ 视图A：管理页渲染 ============ */
+function renderAtoms(filter=''){
+  const box=document.getElementById('atoms-body');
+  const f=filter.trim().toLowerCase();
+  const inGroup = DATA.groups.map(g=>({...g, acts:DATA.actions.filter(a=>
+    a.category===g.key && (!f || a.code.includes(f)||a.name.includes(f)||a.desc.includes(f)))}));
+  const loose = f ? [] : []; // 演示：全部方法都有分组
+  box.innerHTML = inGroup.map(g=>`
+    <div class="grp-block ${f?'':'expanded'}" data-g="${g.key}">
+      <div class="grp-head" onclick="this.parentElement.classList.toggle('collapsed')">
+        <span class="caret">▼</span><b>${g.label}</b><span class="cnt">${g.acts.length} 个方法</span>
+      </div>
+      <div class="grp-rows">
+        ${g.acts.map(a=>`
+          <div class="atom-row">
+            <span class="code">${a.code}</span>
+            <span class="name">${a.name}</span>
+            ${a.verify?'<span class="tag orange">验证类</span>':''}
+            <span class="desc">${a.desc}</span>
+            <span class="src-tag">导入</span>
+            <label class="sw on" title="启用"></label>
+            <div class="ops">
+              <button class="mini">↑</button><button class="mini">↓</button>
+              <button class="mini dg">🗑</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`).join('') || '<div class="ap-empty">无匹配方法</div>';
+  box.querySelectorAll('.sw').forEach(sw=>sw.addEventListener('click',()=>sw.classList.toggle('on')));
+}
+document.getElementById('atom-search').addEventListener('input',e=>renderAtoms(e.target.value));
+renderAtoms();
+
+/* 导入弹窗演示流 */
+function openImport(){
+  openModal('mImport');
+  document.getElementById('parse-ok').classList.remove('show');
+  document.getElementById('btn-do-import').disabled = true;
+}
+function fakeParse(){
+  document.getElementById('dz').classList.add('hot');
+  setTimeout(()=>{
+    document.getElementById('dz').classList.remove('hot');
+    document.getElementById('parse-ok').classList.add('show');
+    document.getElementById('btn-do-import').disabled = false;
+  }, 500);
+}
+function doImport(){
+  closeModal('mImport');
+  toast('导入完成：新增 3 · 更新 39（人工排序与启停保留）');
+}
+
+/* ============ 视图B：原子面板（编辑页 + 插入弹窗共用渲染） ============ */
+function renderPanel(mountId, searchId){
+  const mount=document.getElementById(mountId);
+  const q=(document.getElementById(searchId)?.value||'').trim().toLowerCase();
+  const html = DATA.groups.map(g=>{
+    const acts=DATA.actions.filter(a=>a.category===g.key&&(!q||a.code.includes(q)||a.name.includes(q)));
+    if(!acts.length) return '';
+    return `<div class="ap-grp">
+      <div class="ap-grp-head" onclick="this.parentElement.classList.toggle('collapsed')">
+        <span class="caret">▼</span>${g.label}<span style="color:var(--t4);font-weight:400;font-size:11px">${acts.length}</span>
+      </div>
+      <div class="ap-items">
+        ${acts.map(a=>`
+          <div class="ap-item ${a.verify?'is-verify':''}" draggable="true" data-code="${a.code}" title="${a.desc}${a.verify?'（拖到卡片上转验证点）':''}">
+            <div class="row1"><span class="grip">⠿</span><span class="nm">${a.name}</span>${a.verify?'<span class="badge">验证类</span>':''}</div>
+            <div class="cd">${a.code}</div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+  mount.innerHTML = html || '<div class="ap-empty">无匹配方法</div>';
+  mount.querySelectorAll('.ap-item').forEach(it=>bindPaletteDrag(it));
+}
+document.getElementById('ap-search').addEventListener('input',()=>renderPanel('ap-body','ap-search'));
+document.getElementById('ins-search').addEventListener('input',()=>renderPanel('ins-body','ins-search'));
+renderPanel('ap-body','ap-search');
+renderPanel('ins-body','ins-search');
+
+function togglePanel(){
+  const p=document.getElementById('ap');
+  if(p.classList.contains('ap-panel-collapsed')){
+    p.classList.remove('ap-panel-collapsed');
+    renderPanel('ap-body','ap-search');
+  }else{
+    p.classList.add('ap-panel-collapsed');
+    p.insertAdjacentHTML('beforeend','<div class="ap-collapsed-tip" onclick="togglePanel()">原子AW « 展开</div>');
+  }
+}
+
+/* ============ 拖拽：面板 → 卡片（改类型/归类） ============ */
+let dragCode=null;
+function bindPaletteDrag(item){
+  item.addEventListener('dragstart',e=>{
+    dragCode=item.dataset.code;
+    item.classList.add('dragging');
+    e.dataTransfer.setData('text/plain', dragCode);
+    e.dataTransfer.effectAllowed='copy';
+    document.querySelectorAll('#timeline .step-card').forEach(c=>c.classList.add('droppable'));
+  });
+  item.addEventListener('dragend',()=>{
+    item.classList.remove('dragging');
+    document.querySelectorAll('#timeline .step-card').forEach(c=>c.classList.remove('droppable','drag-over'));
+    const slot=document.getElementById('slot');
+    if(slot) slot.classList.remove('hot');
+  });
+}
+document.querySelectorAll('#timeline .step-card').forEach(card=>{
+  card.addEventListener('dragover',e=>{
+    if(!dragCode) return;
+    e.preventDefault();
+    card.classList.add('drag-over');
+  });
+  card.addEventListener('dragleave',()=>card.classList.remove('drag-over'));
+  card.addEventListener('drop',e=>{
+    e.preventDefault();
+    card.classList.remove('drag-over');
+    const code=dragCode||e.dataTransfer.getData('text/plain');
+    dragCode=null;
+    applyTypeChange(card, code);
+  });
+});
+/* 复用设计稿的归类转换语义：验证类 → verify 结构；其它 → 只改 action_type */
+function applyTypeChange(card, code){
+  const tag=card.querySelector('[data-role="tag"]');
+  const seq=card.querySelector('.sc-seq').textContent;
+  if(VERIFY.has(code)){
+    card.classList.add('is-verify');
+    tag.className='tag orange sc-tag';
+    tag.textContent='验证「'+(card.dataset.content||'目标')+'」5s';
+    toast(`STEP ${seq} → 验证点：${NAME[code]}「${card.dataset.content}」（Ctrl+Z 可撤销）`);
+  }else{
+    card.classList.remove('is-verify');
+    tag.className='tag blue sc-tag';
+    tag.textContent=NAME[code]||code;
+    toast(`STEP ${seq} → ${NAME[code]||code}（Ctrl+Z 可撤销）`);
+  }
+}
+
+/* ============ 插入弹窗：拖放到落点槽 / 单击选定 ============ */
+let pickedCode=null;
+document.getElementById('ins-body').addEventListener('click',e=>{
+  const it=e.target.closest('.ap-item');
+  if(it) pickMethod(it.dataset.code);
+});
+const slot=document.getElementById('slot');
+slot.addEventListener('dragover',e=>{
+  if(!dragCode) return;
+  e.preventDefault(); slot.classList.add('hot');
+});
+slot.addEventListener('dragleave',()=>slot.classList.remove('hot'));
+slot.addEventListener('drop',e=>{
+  e.preventDefault();
+  slot.classList.remove('hot');
+  const code=dragCode||e.dataTransfer.getData('text/plain');
+  dragCode=null;
+  if(code) pickMethod(code);
+});
+function pickMethod(code){
+  pickedCode=code;
+  slot.classList.add('filled');
+  document.getElementById('slot-hint').style.display='none';
+  const picked=document.getElementById('slot-picked');
+  picked.style.display='flex';
+  picked.innerHTML=`<span class="tag ${VERIFY.has(code)?'orange':'blue'}">${NAME[code]||code}</span>
+    <span class="mono" style="color:var(--t3);font-size:11px">${code}</span>
+    <button class="btn sm" style="margin-left:6px" onclick="clearPick()">重选</button>`;
+  renderDynForm(code);
+  toast(infoPick(code), true);
+}
+function infoPick(code){
+  return (VERIFY.has(code)?'已选定验证类方法：':'已选定方法：')+(NAME[code]||code)+' —— 填参数后插入';
+}
+function clearPick(){
+  pickedCode=null;
+  slot.classList.remove('filled');
+  document.getElementById('slot-hint').style.display='';
+  document.getElementById('slot-picked').style.display='none';
+  document.getElementById('dyn-params').innerHTML='<div class="ap-empty" style="padding:14px 0">← 先在左侧拖入或单击选定一个方法</div>';
+}
+function doInsert(){
+  if(!pickedCode){ toast('请先拖入或单击选定一个方法', true); return; }
+  closeModal('mInsert');
+  const tl=document.getElementById('timeline');
+  const lastLane=tl.lastElementChild;
+  lastLane.insertAdjacentHTML('beforeend',`
+    <div class="step-card right" data-code="${pickedCode}" data-content="（新插入·待填参数）">
+      <div class="sc-thumb">🖼 操作前截图</div>
+      <div class="sc-line1"><span class="sc-seq">06</span><span class="ubit" style="background:var(--p)">A</span><span class="tag blue sc-tag" data-role="tag">${NAME[pickedCode]||pickedCode}</span></div>
+      <div class="sc-content">（新插入·待填参数）</div>
+      <div class="sc-hover"><button>编辑</button><button>↑</button><button>↓</button><button class="dg">删除</button></div>
+    </div>`);
+  bindNewCard(lastLane.lastElementChild);
+  clearPick();
+  toast('已插入步骤到时间线末尾（可 ↑↓ 调序）');
+}
+function bindNewCard(card){
+  card.addEventListener('dragover',e=>{if(!dragCode)return;e.preventDefault();card.classList.add('drag-over')});
+  card.addEventListener('dragleave',()=>card.classList.remove('drag-over'));
+  card.addEventListener('drop',e=>{
+    e.preventDefault(); card.classList.remove('drag-over');
+    const code=dragCode||e.dataTransfer.getData('text/plain');
+    dragCode=null;
+    if(code) applyTypeChange(card, code);
+  });
+}
+</script>
+</body>
+</html>
