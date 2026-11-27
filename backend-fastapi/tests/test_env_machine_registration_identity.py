@@ -108,6 +108,8 @@ async def test_duplicate_registration_records_are_merged() -> None:
     duplicate = _machine("duplicate", "meeting_new")
     duplicate.mark = "tag"
 
+    cache_removals: set[tuple[str, str]] = set()
+
     with (
         patch(
             "core.env_machine.service.EnvMachineService.get_by_device_identity",
@@ -123,6 +125,7 @@ async def test_duplicate_registration_records_are_merged() -> None:
             ip="10.0.0.1",
             device_type="windows",
             device_sn=None,
+            cache_removals=cache_removals,
         )
 
     assert result is primary
@@ -130,7 +133,9 @@ async def test_duplicate_registration_records_are_merged() -> None:
     assert primary.mark == "tag"
     db.delete.assert_awaited_once_with(duplicate)
     db.flush.assert_awaited_once()
-    remove_cache.assert_awaited_once_with("duplicate", "meeting_new")
+    # 缓存移除改为收集后由调用方在 DB 提交成功后统一执行
+    assert cache_removals == {("duplicate", "meeting_new")}
+    remove_cache.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -140,6 +145,7 @@ async def test_changed_device_sn_does_not_reuse_unique_host_machine() -> None:
     machine = _machine("machine-1", "meeting_app")
     machine.device_type = "android"
     machine.device_sn = "edited-sn"
+    cache_removals: set[tuple[str, str]] = set()
 
     with (
         patch(
@@ -152,9 +158,11 @@ async def test_changed_device_sn_does_not_reuse_unique_host_machine() -> None:
             ip="10.0.0.1",
             device_type="android",
             device_sn="worker-sn",
+            cache_removals=cache_removals,
         )
 
     assert result is None
+    assert cache_removals == set()
 
 
 @pytest.mark.asyncio
@@ -212,6 +220,7 @@ async def test_changed_device_sn_does_not_merge_multiple_host_devices() -> None:
     first = _machine("machine-1", "meeting_app")
     second = _machine("machine-2", "meeting_app")
     first.device_type = second.device_type = "android"
+    cache_removals: set[tuple[str, str]] = set()
 
     with (
         patch(
@@ -228,9 +237,11 @@ async def test_changed_device_sn_does_not_merge_multiple_host_devices() -> None:
             ip="10.0.0.1",
             device_type="android",
             device_sn="worker-sn",
+            cache_removals=cache_removals,
         )
 
     assert result is None
+    assert cache_removals == set()
 
 
 @pytest.mark.asyncio
@@ -239,6 +250,7 @@ async def test_missing_worker_device_sn_reuses_unique_edited_host_machine() -> N
     db = MagicMock()
     machine = _machine("machine-1", "meeting_old")
     machine.device_sn = "manual-value"
+    cache_removals: set[tuple[str, str]] = set()
 
     with (
         patch(
@@ -255,10 +267,12 @@ async def test_missing_worker_device_sn_reuses_unique_edited_host_machine() -> N
             ip="10.0.0.1",
             device_type="windows",
             device_sn=None,
+            cache_removals=cache_removals,
         )
 
     assert result is machine
     assert machine.device_sn is None
+    assert cache_removals == set()
 
 
 @pytest.mark.asyncio
@@ -271,6 +285,7 @@ async def test_windows_null_registration_merges_empty_sn_history() -> None:
     duplicate = _machine("duplicate", "meeting_new")
     duplicate.device_sn = None
     primary.device_sn = ""
+    cache_removals: set[tuple[str, str]] = set()
 
     with (
         patch(
@@ -280,15 +295,18 @@ async def test_windows_null_registration_merges_empty_sn_history() -> None:
         patch(
             "core.env_machine.service.EnvPoolManager.remove_machine_from_cache",
             new=AsyncMock(),
-        ),
+        ) as remove_cache,
     ):
         result = await _get_registration_machine(
             db,
             ip="10.0.0.1",
             device_type="windows",
             device_sn=None,
+            cache_removals=cache_removals,
         )
 
     assert result is primary
     assert primary.device_sn is None
     db.delete.assert_awaited_once_with(duplicate)
+    assert cache_removals == {("duplicate", "meeting_new")}
+    remove_cache.assert_not_awaited()
