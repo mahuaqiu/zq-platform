@@ -402,10 +402,10 @@ async def refresh_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    # 生成新的token（包含角色信息）
+    # 生成新的access token（包含角色信息）
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     refresh_token_expires = timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    
+
     token_data = {
         "sub": user.id,
         "username": user.username,
@@ -413,21 +413,23 @@ async def refresh_token(
         "is_superuser": user.is_superuser,
     }
     new_access_token = create_access_token(token_data, access_token_expires)
-    new_refresh_token = create_refresh_token(token_data, refresh_token_expires)
-    
-    # 更新Redis中的refresh token
+
+    # refresh token不轮换，仅滑动续期
+    # 原实现每次刷新都生成新refresh token并覆盖Redis中该用户唯一一条记录，
+    # 导致主窗口与远程弹窗（DeviceDebugWindow/DeviceFilesWindow等window.open打开的
+    # 同源页面）各自独立刷新时互相作废对方的refresh token，约每30分钟互踢一次下线。
+    # 改为refresh token在有效期内可重复使用，多个页面上下文刷新互不影响。
     redis = await RedisClient.get_client()
-    await redis.set(
+    await redis.expire(
         f"{REFRESH_TOKEN_PREFIX}{user.id}",
-        new_refresh_token,
-        ex=int(refresh_token_expires.total_seconds())
+        int(refresh_token_expires.total_seconds())
     )
 
     logger.info(f"Token刷新成功 | 用户: {user.username}")
 
     return TokenResponse(
         accessToken=new_access_token,
-        refreshToken=new_refresh_token,
+        refreshToken=data.refresh_token,
         tokenType="bearer",
         expireTime=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
