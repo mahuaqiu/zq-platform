@@ -38,6 +38,7 @@ from core.test_report.utils import (
     should_store_task,
     business_day_range,
     extract_rounds,
+    resolve_aggregation_task_ids,
 )
 
 
@@ -349,14 +350,29 @@ async def delete_report(
     summary_id: str,
     db: AsyncSession = Depends(get_db)
 ):
-    """删除报告（软删除数据 + 清理HTML文件）"""
-    # 获取 Summary
-    summary = await db.get(TestReportSummary, summary_id)
-    if not summary or summary.is_deleted:
-        raise HTTPException(status_code=404, detail="报告不存在")
+    """删除报告（软删除数据 + 清理HTML文件；支持聚合名）"""
+    aggregation_task_ids = resolve_aggregation_task_ids(summary_id)
+    if aggregation_task_ids:
+        # 聚合名：查组内 summaries 收集 task_project_ids
+        result = await db.execute(
+            select(TestReportSummary).where(
+                TestReportSummary.task_project_id.in_(aggregation_task_ids),
+                TestReportSummary.is_deleted.is_(False)
+            )
+        )
+        group_summaries = list(result.scalars().all())
+        if not group_summaries:
+            raise HTTPException(status_code=404, detail="报告不存在")
+        summary = group_summaries[0]
+        task_project_ids = [s.task_project_id for s in group_summaries]
+    else:
+        # 获取 Summary
+        summary = await db.get(TestReportSummary, summary_id)
+        if not summary or summary.is_deleted:
+            raise HTTPException(status_code=404, detail="报告不存在")
 
-    # 获取子任务列表
-    task_project_ids = summary.task_project_ids or [summary.task_project_id]
+        # 获取子任务列表
+        task_project_ids = summary.task_project_ids or [summary.task_project_id]
 
     # 验证 task_project_ids 不为空
     if not task_project_ids:

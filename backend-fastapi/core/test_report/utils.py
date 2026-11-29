@@ -97,6 +97,15 @@ def should_store_task(task_project_id: Optional[str]) -> bool:
     return task_project_id in all_sub_tasks
 
 
+def resolve_aggregation_task_ids(summary_id: str) -> Optional[TypingList[str]]:
+    """
+    若 summary_id 是聚合配置中的组名，返回组内 task_project_ids；否则返回 None。
+
+    修复：前端聚合行删除传的是聚合名而非 UUID 主键（spec §6.4）。
+    """
+    return settings.task_aggregation_map.get(summary_id)
+
+
 def business_day_range(date_str: str) -> Tuple[datetime, datetime]:
     """
     计算业务日窗口 [D-1 15:00, D 15:00)，含头不含尾。

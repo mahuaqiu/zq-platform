@@ -104,3 +104,99 @@ def test_get_daily_stats_flat_mode(monkeypatch):
     assert len(stats) == 3
     assert stats[-1]["failTotal"] == 12 and stats[-1]["hasFail"] is True
     assert stats[0]["taskCount"] == 0
+
+
+AGGREGATION_ENV = '{"登录模块回归测试": ["id_aaa", "id_bbb"]}'
+
+
+def test_resolve_aggregation_task_ids(monkeypatch):
+    monkeypatch.setattr(report_utils.settings, "TASK_AGGREGATION_CONFIG", AGGREGATION_ENV)
+    assert report_utils.resolve_aggregation_task_ids("登录模块回归测试") == ["id_aaa", "id_bbb"]
+    assert report_utils.resolve_aggregation_task_ids("id_aaa") is None
+    assert report_utils.resolve_aggregation_task_ids("不存在") is None
+
+
+def test_delete_endpoint_handles_aggregated_name(monkeypatch):
+    """聚合名删除：解析组内 task_ids → 逐个软删 → 清理文件目录（修 404 bug）。"""
+    captured = {"updates": 0, "html_dirs": [], "committed": 0}
+
+    class _GroupSummary:
+        def __init__(self, pid):
+            self.task_project_id = pid
+            self.is_deleted = False
+
+    group_rows = [_GroupSummary("id_aaa"), _GroupSummary("id_bbb")]
+
+    class _FakeResult:
+        def scalars(self):
+            class _S:
+                def all(self):
+                    return group_rows
+            return _S()
+
+    async def fake_execute(stmt, *a, **k):
+        return _FakeResult()
+
+    class _FakeDB:
+        async def execute(self, *a, **k):
+            if str(k["args"][0] if "args" in k else a[0]).lstrip().upper().startswith("UPDATE"):
+                captured["updates"] += 1
+            return await fake_execute(*a, **k)
+
+        async def get(self, model, pk):
+            return None  # 聚合名不是 UUID 主键，db.get 查不到
+
+        async def commit(self):
+            captured["committed"] += 1
+
+        async def rollback(self):
+            pass
+
+    monkeypatch.setattr(report_utils.settings, "TASK_AGGREGATION_CONFIG", AGGREGATION_ENV)
+    monkeypatch.setattr(
+        report_api, "_cleanup_html_dir",
+        lambda p: captured["html_dirs"].append(str(p)) or True,
+    )
+
+    async def fake_to_thread(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(report_api.asyncio, "to_thread", fake_to_thread)
+
+    resp = asyncio.run(report_api.delete_report("登录模块回归测试", _FakeDB()))
+    assert resp.message == "删除成功"
+    assert captured["committed"] == 1
+    assert captured["updates"] == 4  # 2 个 task_id × (Detail + UploadLog)
+    assert len(captured["html_dirs"]) == 2
+
+
+def test_delete_endpoint_aggregated_name_404_when_empty(monkeypatch):
+    """聚合名命中配置但组内无 summaries → 404（保持现状语义，spec §8）。"""
+
+    class _EmptyResult:
+        def scalars(self):
+            class _S:
+                def all(self):
+                    return []
+            return _S()
+
+    class _FakeDB:
+        async def execute(self, *a, **k):
+            return _EmptyResult()
+
+        async def get(self, model, pk):
+            return None
+
+        async def commit(self):
+            pass
+
+        async def rollback(self):
+            pass
+
+    monkeypatch.setattr(report_utils.settings, "TASK_AGGREGATION_CONFIG", AGGREGATION_ENV)
+
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(report_api.delete_report("登录模块回归测试", _FakeDB()))
+    assert exc_info.value.status_code == 404
