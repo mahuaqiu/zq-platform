@@ -521,10 +521,14 @@ class ReportListResponse(PaginatedResponse):
                 )
             )
             prev_fail_total = prev_result.scalar()
-            daily_summary = compute_daily_summary(
-                [_SummaryStat(s.task_count, s.total_cases, s.fail_total, s.last_time)],
-                prev_fail_total,
-            )
+            daily_summary = {
+                "taskCount": s.task_count,
+                "totalCases": s.total_cases,
+                "failTotal": s.fail_total,
+                "avgPassRate": calculate_pass_rate(s.total_cases, s.fail_total),
+                "comparePrevDay": (s.fail_total - prev_fail_total) if prev_fail_total is not None else None,
+                "lastUpdateTime": s.last_time.isoformat() if s.last_time else None,
+            }
 
         # 按执行时间倒序
         query = query.order_by(desc(TestReportSummary.execute_time))
@@ -541,28 +545,16 @@ class ReportListResponse(PaginatedResponse):
         return items, total, daily_summary
 ```
 
-说明：`compute_daily_summary` 期望"行"对象，这里喂一条聚合行即可得到汇总（taskCount 用 `s.task_count`）。需要在 service.py 新增一个轻量结构并 import 工具函数：
+说明：平铺模式的 `dailySummary` 直接用聚合查询结果构造 dict（不再经 `compute_daily_summary`，避免 taskCount 恒为 1 的问题），`calculate_pass_rate` 已在 service.py import。service.py 顶部补：
 
 ```python
 from datetime import datetime, timedelta
 from core.test_report.utils import (
     parse_task_base_name,
-    calculate_pass_rate,
     business_day_range,
-    compute_daily_summary,
+    filter_rows_in_window,
 )
-
-
-class _SummaryStat:
-    """日报摘要聚合查询结果适配 compute_daily_summary 的最小结构。"""
-
-    def __init__(self, task_count, total_cases, fail_total, execute_time):
-        self.total_cases = total_cases
-        self.fail_total = fail_total
-        self.execute_time = execute_time
 ```
-
-（`_SummaryStat` 放在 `AggregatedReportSummary` 类定义之后。）
 
 `get_aggregated_list` 改为（完整替换）：
 

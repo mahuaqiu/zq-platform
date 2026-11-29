@@ -4,7 +4,7 @@
 测试报告服务 - Test Report Service
 """
 from typing import List, Optional, Tuple, List as TypingList
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import Counter
 
 from sqlalchemy import select, func, desc
@@ -14,7 +14,14 @@ from app.base_service import BaseService
 from app.config import settings
 from core.test_report.model import TestReportDetail, TestReportSummary, TestReportUploadLog
 from core.test_report.schema import FailReportCreate
-from core.test_report.utils import parse_task_base_name, calculate_pass_rate
+from core.test_report.utils import (
+    parse_task_base_name,
+    calculate_pass_rate,
+    business_day_range,
+    compute_daily_summary,
+    compute_daily_stats,
+    filter_rows_in_window,
+)
 
 
 class AggregatedReportSummary:
@@ -92,15 +99,58 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         db: AsyncSession,
         page: int = 1,
         page_size: int = 20,
-        task_name: Optional[str] = None
-    ) -> Tuple[List[TestReportSummary], int]:
-        """获取列表（支持任务名称筛选）"""
+        task_name: Optional[str] = None,
+        business_date: Optional[str] = None,
+    ) -> Tuple[TypingList[TestReportSummary], int, Optional[dict]]:
+        """获取列表（支持任务名称筛选；business_date 时按业务日窗口过滤并返回摘要）"""
         query = select(TestReportSummary).where(
             TestReportSummary.is_deleted.is_(False)
         )
 
         if task_name and task_name.strip():
             query = query.where(TestReportSummary.task_name.like(f"%{task_name}%"))
+
+        daily_summary = None
+        if business_date:
+            start, end = business_day_range(business_date)
+            query = query.where(
+                TestReportSummary.execute_time >= start,
+                TestReportSummary.execute_time < end,
+            )
+
+            # 当日摘要：全窗口聚合（不随分页）
+            summary_result = await db.execute(
+                select(
+                    func.count().label("task_count"),
+                    func.coalesce(func.sum(TestReportSummary.total_cases), 0).label("total_cases"),
+                    func.coalesce(func.sum(TestReportSummary.fail_total), 0).label("fail_total"),
+                    func.max(TestReportSummary.execute_time).label("last_time"),
+                ).where(
+                    TestReportSummary.is_deleted.is_(False),
+                    TestReportSummary.execute_time >= start,
+                    TestReportSummary.execute_time < end,
+                )
+            )
+            s = summary_result.one()
+
+            # 前一业务日的失败总数（供"较前一日"）
+            prev_result = await db.execute(
+                select(func.coalesce(func.sum(TestReportSummary.fail_total), 0)).where(
+                    TestReportSummary.is_deleted.is_(False),
+                    TestReportSummary.execute_time >= start - timedelta(days=1),
+                    TestReportSummary.execute_time < start,
+                )
+            )
+            prev_fail_total = prev_result.scalar()
+
+            daily_summary = {
+                "taskCount": s.task_count,
+                "totalCases": s.total_cases,
+                "failTotal": s.fail_total,
+                "avgPassRate": calculate_pass_rate(s.total_cases, s.fail_total),
+                "comparePrevDay": (s.fail_total - prev_fail_total) if prev_fail_total is not None else None,
+                "lastUpdateTime": s.last_time.isoformat() if s.last_time else None,
+            }
 
         # 按执行时间倒序
         query = query.order_by(desc(TestReportSummary.execute_time))
@@ -116,7 +166,7 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         result = await db.execute(query)
         items = list(result.scalars().all())
 
-        return items, total
+        return items, total, daily_summary
 
     @classmethod
     async def get_by_task_id(cls, db: AsyncSession, task_id: str) -> Optional[TestReportSummary]:
@@ -130,20 +180,56 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         return result.scalar_one_or_none()
 
     @classmethod
+    async def get_daily_stats(
+        cls,
+        db: AsyncSession,
+        days: int = 14,
+        today=None,
+    ) -> TypingList[dict]:
+        """最近 N 个业务日的状态点统计（平铺/聚合两模式；today 供测试注入）"""
+        aggregation_map = settings.task_aggregation_map
+        today = today or datetime.now().date()
+
+        if not aggregation_map:
+            result = await db.execute(
+                select(TestReportSummary).where(TestReportSummary.is_deleted.is_(False))
+            )
+            rows = list(result.scalars().all())
+            return compute_daily_stats(rows, days, today)
+
+        groups = {}
+        for _name, sub_task_ids in aggregation_map.items():
+            result = await db.execute(
+                select(TestReportSummary).where(
+                    TestReportSummary.task_project_id.in_(sub_task_ids),
+                    TestReportSummary.is_deleted.is_(False)
+                )
+            )
+            groups[_name] = list(result.scalars().all())
+        all_rows = [r for rows in groups.values() for r in rows]
+        return compute_daily_stats(all_rows, days, today, groups=groups)
+
+    @classmethod
     async def get_aggregated_list(
         cls,
         db: AsyncSession,
         page: int = 1,
         page_size: int = 20,
-        task_name: Optional[str] = None
-    ) -> Tuple[TypingList, int]:
-        """获取聚合后的报告列表"""
+        task_name: Optional[str] = None,
+        business_date: Optional[str] = None,
+    ) -> Tuple[TypingList, int, Optional[dict]]:
+        """获取聚合后的报告列表（business_date 时子任务级窗口过滤，见 spec §5.2）"""
         aggregation_map = settings.task_aggregation_map
 
         if not aggregation_map:
-            return await cls.get_list_with_filter(db, page, page_size, task_name)
+            items, total, daily_summary = await cls.get_list_with_filter(
+                db, page, page_size, task_name, business_date
+            )
+            return items, total, daily_summary
 
+        daily_summary = None
         aggregated_items = []
+        stats_rows = []  # 供日报摘要使用的扁平行
         for aggregated_name, sub_task_ids in aggregation_map.items():
             if task_name and task_name.lower() not in aggregated_name.lower():
                 continue
@@ -154,13 +240,27 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
                 )
             )
             summaries = list(result.scalars().all())
+            stats_rows.extend(summaries)
+
+            if business_date:
+                start, end = business_day_range(business_date)
+                summaries = filter_rows_in_window(summaries, start, end)
+                if not summaries:
+                    continue  # 组内当晚无执行 → 该组当日不出现（spec §5.2）
             if summaries:
                 aggregated_items.append(AggregatedReportSummary(aggregated_name, summaries))
+
+        if business_date:
+            start, end = business_day_range(business_date)
+            prev_rows = filter_rows_in_window(stats_rows, start - timedelta(days=1), start)
+            current_rows = filter_rows_in_window(stats_rows, start, end)
+            prev_fail_total = sum(r.fail_total for r in prev_rows) if prev_rows else None
+            daily_summary = compute_daily_summary(current_rows, prev_fail_total)
 
         aggregated_items.sort(key=lambda x: x.execute_time or datetime.min, reverse=True)
         total = len(aggregated_items)
         start = (page - 1) * page_size
-        return aggregated_items[start:start + page_size], total
+        return aggregated_items[start:start + page_size], total, daily_summary
 
     @classmethod
     async def get_aggregated_summary(cls, db: AsyncSession, name: str):
@@ -329,6 +429,27 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             return summary
 
 
+def count_categories(all_details: TypingList) -> dict:
+    """统计各分类的用例数（口径与 get_details_by_category 一致）。"""
+    case_rounds: dict = {}
+    for d in all_details:
+        case_rounds.setdefault(d.case_name, set()).add(d.round)
+
+    max_round = max((d.round for d in all_details), default=1)
+    all_rounds = set(range(1, max_round + 1))
+    last_round_cases = {d.case_name for d in all_details if d.round == max_round}
+
+    return {
+        "all": len(all_details),
+        "finalFail": len(last_round_cases),
+        "alwaysFail": sum(1 for rounds in case_rounds.values() if rounds == all_rounds),
+        "unstable": sum(
+            1 for case_name, rounds in case_rounds.items()
+            if case_name not in last_round_cases
+        ),
+    }
+
+
 class TestReportDetailQueryService:
     """明细查询服务"""
 
@@ -392,3 +513,14 @@ class TestReportDetailQueryService:
                     filtered_details.append(case_detail_map[case_name])
 
         return filtered_details
+
+    @staticmethod
+    async def get_category_counts(db: AsyncSession, task_project_ids: TypingList[str]) -> dict:
+        """明细分类计数（供详情页 Tab 角标）。"""
+        result = await db.execute(
+            select(TestReportDetail).where(
+                TestReportDetail.task_project_id.in_(task_project_ids),
+                TestReportDetail.is_deleted.is_(False)
+            )
+        )
+        return count_categories(list(result.scalars().all()))

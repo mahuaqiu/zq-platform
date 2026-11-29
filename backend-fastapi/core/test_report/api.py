@@ -26,13 +26,23 @@ from core.test_report.schema import (
     TestReportSummaryResponse,
     TestReportListItem,
     AggregatedReportSummaryResponse,
+    DailySummaryResponse,
+    ReportListResponse,
+    DetailCounts,
+    DetailListResponse,
 )
 from core.test_report.service import (
     TestReportSummaryService,
     TestReportDetailQueryService,
+    count_categories,
 )
 from core.test_report.model import TestReportDetail, TestReportUploadLog, TestReportSummary
-from core.test_report.utils import should_store_task
+from core.test_report.utils import (
+    should_store_task,
+    business_day_range,
+    extract_rounds,
+    resolve_aggregation_task_ids,
+)
 
 
 logger = get_logger("api.test_report")
@@ -181,20 +191,27 @@ async def upload_html(
 
 # ==================== 查询接口 ====================
 
-@router.get("", response_model=PaginatedResponse, summary="获取报告列表")
+@router.get("", response_model=ReportListResponse, summary="获取报告列表")
 async def get_report_list(
     page: int = Query(default=1, ge=1, description="页码"),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize", description="每页数量"),
     task_name: Optional[str] = Query(None, alias="taskName", description="任务名称筛选"),
+    business_date: Optional[str] = Query(None, alias="businessDate", description="业务日 YYYY-MM-DD，窗口 [D-1 15:00, D 15:00)"),
     db: AsyncSession = Depends(get_db)
 ):
-    """获取报告列表（支持任务名称筛选、分页、聚合显示）"""
+    """获取报告列表（支持任务名称筛选、分页、聚合显示、业务日过滤）"""
+    if business_date:
+        try:
+            business_day_range(business_date)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     aggregation_map = settings.task_aggregation_map
 
     if aggregation_map:
         # 使用聚合列表
-        items, total = await TestReportSummaryService.get_aggregated_list(
-            db, page=page, page_size=page_size, task_name=task_name
+        items, total, daily_summary = await TestReportSummaryService.get_aggregated_list(
+            db, page=page, page_size=page_size, task_name=task_name, business_date=business_date
         )
         response_items = [
             AggregatedReportSummaryResponse(
@@ -206,6 +223,7 @@ async def get_report_list(
                 failTotal=item.fail_total,
                 passRate=item.pass_rate,
                 compareChange=item.compare_change,
+                rounds=extract_rounds(item.round_stats),
                 roundStats=item.round_stats,
                 failAlways=item.fail_always,
                 failUnstable=item.fail_unstable,
@@ -216,12 +234,29 @@ async def get_report_list(
         ]
     else:
         # 无聚合配置，使用原始列表
-        items, total = await TestReportSummaryService.get_list_with_filter(
-            db, page=page, page_size=page_size, task_name=task_name
+        items, total, daily_summary = await TestReportSummaryService.get_list_with_filter(
+            db, page=page, page_size=page_size, task_name=task_name, business_date=business_date
         )
-        response_items = [TestReportListItem.model_validate(item) for item in items]
+        response_items = []
+        for item in items:
+            li = TestReportListItem.model_validate(item)
+            li.rounds = extract_rounds(item.round_stats)
+            response_items.append(li)
 
-    return PaginatedResponse(items=response_items, total=total)
+    response = ReportListResponse(items=response_items, total=total)
+    if daily_summary:
+        response.dailySummary = DailySummaryResponse(**daily_summary)
+    return response
+
+
+@router.get("/daily-stats", response_model=ResponseModel, summary="最近 N 个业务日状态点")
+async def get_daily_stats(
+    days: int = Query(default=14, ge=1, le=31, description="天数（含今天业务日）"),
+    db: AsyncSession = Depends(get_db)
+):
+    """日期横条状态点数据（平铺/聚合两模式）"""
+    stats = await TestReportSummaryService.get_daily_stats(db, days)
+    return ResponseModel(data={"items": stats})
 
 
 @router.get("/summary/{task_id}", response_model=TestReportSummaryResponse, summary="获取报告汇总")
@@ -260,13 +295,13 @@ async def get_report_summary(
     return TestReportSummaryResponse.model_validate(summary)
 
 
-@router.get("/detail/{task_id}", response_model=PaginatedResponse[TestReportDetailResponse], summary="获取报告明细")
+@router.get("/detail/{task_id}", response_model=DetailListResponse, summary="获取报告明细")
 async def get_report_detail(
     task_id: str,
     category: str = Query(default="all", description="分类筛选: all/final_fail/always_fail/unstable"),
     db: AsyncSession = Depends(get_db)
 ):
-    """获取报告明细列表（支持聚合名或 task_project_id）"""
+    """获取报告明细列表（支持聚合名或 task_project_id，响应附带分类计数）"""
     aggregation_map = settings.task_aggregation_map
 
     # 获取 task_project_ids 列表
@@ -279,12 +314,18 @@ async def get_report_detail(
             raise HTTPException(status_code=404, detail="报告不存在")
         task_project_ids = [task_id]
 
+    counts = await TestReportDetailQueryService.get_category_counts(db, task_project_ids)
+
     details = await TestReportDetailQueryService.get_details_by_category(
         db, task_project_ids, category
     )
 
     response_items = [TestReportDetailResponse.model_validate(d) for d in details]
-    return PaginatedResponse(items=response_items, total=len(response_items))
+    return DetailListResponse(
+        items=response_items,
+        total=len(response_items),
+        counts=DetailCounts(**counts),
+    )
 
 
 @router.get("/log/{task_id}/{case_name}", response_model=ResponseModel, summary="获取用例完整日志")
@@ -318,14 +359,29 @@ async def delete_report(
     summary_id: str,
     db: AsyncSession = Depends(get_db)
 ):
-    """删除报告（软删除数据 + 清理HTML文件）"""
-    # 获取 Summary
-    summary = await db.get(TestReportSummary, summary_id)
-    if not summary or summary.is_deleted:
-        raise HTTPException(status_code=404, detail="报告不存在")
+    """删除报告（软删除数据 + 清理HTML文件；支持聚合名）"""
+    aggregation_task_ids = resolve_aggregation_task_ids(summary_id)
+    if aggregation_task_ids:
+        # 聚合名：查组内 summaries 收集 task_project_ids
+        result = await db.execute(
+            select(TestReportSummary).where(
+                TestReportSummary.task_project_id.in_(aggregation_task_ids),
+                TestReportSummary.is_deleted.is_(False)
+            )
+        )
+        group_summaries = list(result.scalars().all())
+        if not group_summaries:
+            raise HTTPException(status_code=404, detail="报告不存在")
+        summary = group_summaries[0]
+        task_project_ids = [s.task_project_id for s in group_summaries]
+    else:
+        # 获取 Summary
+        summary = await db.get(TestReportSummary, summary_id)
+        if not summary or summary.is_deleted:
+            raise HTTPException(status_code=404, detail="报告不存在")
 
-    # 获取子任务列表
-    task_project_ids = summary.task_project_ids or [summary.task_project_id]
+        # 获取子任务列表
+        task_project_ids = summary.task_project_ids or [summary.task_project_id]
 
     # 验证 task_project_ids 不为空
     if not task_project_ids:

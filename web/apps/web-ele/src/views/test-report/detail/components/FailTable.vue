@@ -21,6 +21,14 @@ const activeTab = ref<Category>('final_fail');
 const tableData = ref<TestReportDetail[]>([]);
 const loading = ref(false);
 
+// 分类计数（任意 category 请求的响应都会带 counts）
+const counts = ref<null | {
+  all: number;
+  alwaysFail: number;
+  finalFail: number;
+  unstable: number;
+}>(null);
+
 // 日志弹窗
 const logDialogVisible = ref(false);
 const currentLogUrl = ref<null | string>(null);
@@ -34,12 +42,26 @@ const TAB_LABELS: Record<Category, string> = {
   all: '全部记录',
 };
 
+// Tab 标签（带计数）
+function tabLabel(key: string): string {
+  const label = TAB_LABELS[key as Category];
+  if (!counts.value) return label;
+  const countMap: Record<Category, number> = {
+    final_fail: counts.value.finalFail,
+    always_fail: counts.value.alwaysFail,
+    unstable: counts.value.unstable,
+    all: counts.value.all,
+  };
+  return `${label} ${countMap[key as Category]}`;
+}
+
 // 加载数据
 async function loadData() {
   loading.value = true;
   try {
     const res = await getReportDetailApi(props.taskId, activeTab.value);
     tableData.value = res.items || [];
+    counts.value = res.counts ?? null;
   } catch (error) {
     // 错误提示由请求层全局拦截器统一弹出
     console.error('加载数据失败:', error);
@@ -103,9 +125,9 @@ onMounted(() => {
   <div class="fail-table">
     <ElTabs v-model="activeTab" class="fail-tabs">
       <ElTabPane
-        v-for="(label, key) in TAB_LABELS"
+        v-for="(_, key) in TAB_LABELS"
         :key="key"
-        :label="label"
+        :label="tabLabel(key as string)"
         :name="key"
       />
     </ElTabs>
@@ -162,7 +184,7 @@ onMounted(() => {
 <style scoped>
 .fail-table {
   padding: 16px;
-  background: #f5f7fa;
+  background: var(--el-fill-color-light);
 }
 
 .fail-tabs {
@@ -178,34 +200,34 @@ onMounted(() => {
 }
 
 .fail-table-inner {
-  --el-table-border-color: #e8e8e8;
-  --el-table-header-bg-color: #fafafa;
-  --el-table-tr-bg-color: #fff;
-  --el-table-row-hover-bg-color: #fafafa;
-  --el-table-text-color: #333;
-  --el-table-header-text-color: #333;
+  --el-table-border-color: var(--el-border-color-lighter);
+  --el-table-header-bg-color: var(--el-fill-color-light);
+  --el-table-tr-bg-color: var(--el-bg-color);
+  --el-table-row-hover-bg-color: var(--el-fill-color-light);
+  --el-table-text-color: var(--el-text-color-primary);
+  --el-table-header-text-color: var(--el-text-color-primary);
 
-  background: #fff;
+  background: var(--el-bg-color);
 }
 
 .fail-table-inner :deep(th.el-table__cell) {
   padding: 12px 10px !important;
   font-size: 13px;
   font-weight: 500;
-  color: #333;
-  background: #fafafa !important;
-  border-color: #e8e8e8 !important;
+  color: var(--el-text-color-primary);
+  background: var(--el-fill-color-light) !important;
+  border-color: var(--el-border-color-lighter) !important;
 }
 
 .fail-table-inner :deep(td.el-table__cell) {
   padding: 12px 10px !important;
   font-size: 13px;
-  color: #333;
-  border-color: #e8e8e8 !important;
+  color: var(--el-text-color-primary);
+  border-color: var(--el-border-color-lighter) !important;
 }
 
 .fail-step {
-  color: #ff4d4f;
+  color: var(--el-color-danger);
 }
 
 .fail-log-cell {
@@ -219,15 +241,15 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12px;
-  color: #666;
+  color: var(--el-text-color-regular);
   word-break: break-all;
   white-space: pre-wrap;
-  background: #fafafa;
+  background: var(--el-fill-color-light);
   border-radius: 4px;
 }
 
 .fail-link {
-  color: #1890ff;
+  color: var(--el-color-primary);
   text-decoration: none;
   cursor: pointer;
 }

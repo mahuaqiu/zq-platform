@@ -49,9 +49,13 @@ async function loadData() {
   }
 }
 
-// 返回列表
+// 返回日报（带日期参数回跳当天）
 function handleBack() {
-  router.push('/test-report/list');
+  const date = route.query.date as string | undefined;
+  router.push({
+    path: '/test-report/list',
+    query: date ? { tab: 'daily', date } : { tab: 'daily' },
+  });
 }
 
 // 导出报告（暂未实现）
@@ -91,7 +95,20 @@ onMounted(() => {
 
       <!-- AI 分析区 -->
       <div class="ai-analysis">
-        <div class="ai-title">AI 分析结论</div>
+        <div class="ai-title">
+          AI 分析结论
+          <span
+            v-if="summary?.analysisStatus === 'done'"
+            class="ai-badge is-done"
+            >分析完成</span
+          >
+          <span
+            v-else-if="summary?.analysisStatus === 'pending'"
+            class="ai-badge is-pending"
+            >分析中</span
+          >
+          <span v-else class="ai-badge is-none">未触发</span>
+        </div>
         <div class="ai-content">
           <p v-if="summary?.aiAnalysis">{{ summary.aiAnalysis }}</p>
           <p v-else class="ai-pending">
@@ -123,7 +140,7 @@ onMounted(() => {
   flex-direction: column;
   height: 100%;
   overflow: auto;
-  background: #f0f2f5;
+  background: var(--el-fill-color-light);
 }
 
 .detail-header {
@@ -131,8 +148,8 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 24px;
-  background: #fff;
-  border-bottom: 1px solid #e8e8e8;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .header-info {
@@ -144,12 +161,12 @@ onMounted(() => {
 .header-title {
   font-size: 20px;
   font-weight: 600;
-  color: #111;
+  color: var(--el-text-color-primary);
 }
 
 .header-time {
   font-size: 14px;
-  color: #666;
+  color: var(--el-text-color-secondary);
 }
 
 .header-actions {
@@ -157,41 +174,64 @@ onMounted(() => {
   gap: 8px;
 }
 
-/* 导出报告按钮 - 蓝色边框 */
+/* 导出报告按钮 */
 .btn-export {
-  color: #1890ff;
-  background: #fff;
-  border: 1px solid #1890ff;
+  color: var(--el-color-primary);
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-color-primary);
 }
 
-/* 返回列表按钮 - 浅灰背景 */
+/* 返回日报按钮 - 浅灰背景 */
 .btn-back {
-  color: #666;
-  background: #f5f5f5;
-  border: 1px solid #d9d9d9;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color);
 }
 
 /* AI 分析区 */
 .ai-analysis {
   padding: 24px;
   margin: 16px;
-  background: #fff;
+  background: var(--el-bg-color);
   border-radius: 12px;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .ai-title {
   margin-bottom: 12px;
   font-size: 15px;
   font-weight: 600;
-  color: #111;
+  color: var(--el-text-color-primary);
+}
+
+.ai-badge {
+  padding: 1px 8px;
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  border-radius: 4px;
+}
+
+.ai-badge.is-done {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+
+.ai-badge.is-pending {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+}
+
+.ai-badge.is-none {
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color);
 }
 
 .ai-content {
   padding: 16px;
-  color: #1e40af;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
   border-radius: 8px;
 }
 
@@ -200,12 +240,12 @@ onMounted(() => {
 }
 
 .ai-pending {
-  color: #999;
+  color: var(--el-text-color-secondary);
 }
 
 .ai-hint {
   margin-top: 8px !important;
   font-size: 12px;
-  color: #999;
+  color: var(--el-text-color-secondary);
 }
 </style>
