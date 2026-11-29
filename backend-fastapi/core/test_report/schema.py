@@ -141,6 +141,15 @@ class ReportListResponse(PaginatedResponse):
     dailySummary: Optional[DailySummaryResponse] = None
 
 
+class DailyStatItem(BaseModel):
+    """每日状态点"""
+    date: str
+    taskCount: int = 0
+    totalCases: int = 0
+    failTotal: int = 0
+    hasFail: bool = False
+
+
 # ==================== 上传相关 ====================
 
 class UploadResponse(BaseModel):

@@ -245,6 +245,16 @@ async def get_report_list(
     return response
 
 
+@router.get("/daily-stats", response_model=ResponseModel, summary="最近 N 个业务日状态点")
+async def get_daily_stats(
+    days: int = Query(default=14, ge=1, le=31, description="天数（含今天业务日）"),
+    db: AsyncSession = Depends(get_db)
+):
+    """日期横条状态点数据（平铺/聚合两模式）"""
+    stats = await TestReportSummaryService.get_daily_stats(db, days)
+    return ResponseModel(data={"items": stats})
+
+
 @router.get("/summary/{task_id}", response_model=TestReportSummaryResponse, summary="获取报告汇总")
 async def get_report_summary(
     task_id: str,

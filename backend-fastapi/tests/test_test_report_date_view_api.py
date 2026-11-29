@@ -65,3 +65,39 @@ def test_daily_summary_composition_from_window():
     assert summary["taskCount"] == 1
     assert summary["failTotal"] == 12
     assert summary["comparePrevDay"] == -5
+
+
+def test_daily_stats_endpoint_contract():
+    """days 参数 1-31，默认 14。"""
+    default = inspect.signature(report_api.get_daily_stats).parameters["days"].default
+    assert getattr(default, "alias", None) is None
+    assert default.default == 14 and default.ge == 1 and default.le == 31
+
+
+def test_get_daily_stats_flat_mode(monkeypatch):
+    """平铺模式：加载全部行交纯函数分桶。"""
+
+    class _Row:
+        def __init__(self, total_cases, fail_total, execute_time):
+            self.total_cases = total_cases
+            self.fail_total = fail_total
+            self.execute_time = execute_time
+
+    rows = [_Row(96, 12, datetime(2026, 3, 28, 15, 20, 0))]
+
+    class _FakeResult:
+        def scalars(self):
+            class _S:
+                def all(self):
+                    return rows
+            return _S()
+
+    class _FakeDB:
+        async def execute(self, *a, **k):
+            return _FakeResult()
+
+    monkeypatch.setattr(report_service.settings, "task_aggregation_map", {})
+    stats = asyncio.run(report_service.TestReportSummaryService.get_daily_stats(_FakeDB(), days=3))
+    assert len(stats) == 3
+    assert stats[-1]["failTotal"] == 12 and stats[-1]["hasFail"] is True
+    assert stats[0]["taskCount"] == 0

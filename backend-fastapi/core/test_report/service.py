@@ -180,6 +180,31 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         return result.scalar_one_or_none()
 
     @classmethod
+    async def get_daily_stats(cls, db: AsyncSession, days: int = 14) -> TypingList[dict]:
+        """最近 N 个业务日的状态点统计（平铺/聚合两模式）"""
+        aggregation_map = settings.task_aggregation_map
+        today = datetime.now().date()
+
+        if not aggregation_map:
+            result = await db.execute(
+                select(TestReportSummary).where(TestReportSummary.is_deleted.is_(False))
+            )
+            rows = list(result.scalars().all())
+            return compute_daily_stats(rows, days, today)
+
+        groups = {}
+        for _name, sub_task_ids in aggregation_map.items():
+            result = await db.execute(
+                select(TestReportSummary).where(
+                    TestReportSummary.task_project_id.in_(sub_task_ids),
+                    TestReportSummary.is_deleted.is_(False)
+                )
+            )
+            groups[_name] = list(result.scalars().all())
+        all_rows = [r for rows in groups.values() for r in rows]
+        return compute_daily_stats(all_rows, days, today, groups=groups)
+
+    @classmethod
     async def get_aggregated_list(
         cls,
         db: AsyncSession,
