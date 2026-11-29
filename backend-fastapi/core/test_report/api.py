@@ -28,10 +28,13 @@ from core.test_report.schema import (
     AggregatedReportSummaryResponse,
     DailySummaryResponse,
     ReportListResponse,
+    DetailCounts,
+    DetailListResponse,
 )
 from core.test_report.service import (
     TestReportSummaryService,
     TestReportDetailQueryService,
+    count_categories,
 )
 from core.test_report.model import TestReportDetail, TestReportUploadLog, TestReportSummary
 from core.test_report.utils import (
@@ -292,13 +295,13 @@ async def get_report_summary(
     return TestReportSummaryResponse.model_validate(summary)
 
 
-@router.get("/detail/{task_id}", response_model=PaginatedResponse[TestReportDetailResponse], summary="获取报告明细")
+@router.get("/detail/{task_id}", response_model=DetailListResponse, summary="获取报告明细")
 async def get_report_detail(
     task_id: str,
     category: str = Query(default="all", description="分类筛选: all/final_fail/always_fail/unstable"),
     db: AsyncSession = Depends(get_db)
 ):
-    """获取报告明细列表（支持聚合名或 task_project_id）"""
+    """获取报告明细列表（支持聚合名或 task_project_id，响应附带分类计数）"""
     aggregation_map = settings.task_aggregation_map
 
     # 获取 task_project_ids 列表
@@ -311,12 +314,18 @@ async def get_report_detail(
             raise HTTPException(status_code=404, detail="报告不存在")
         task_project_ids = [task_id]
 
+    counts = await TestReportDetailQueryService.get_category_counts(db, task_project_ids)
+
     details = await TestReportDetailQueryService.get_details_by_category(
         db, task_project_ids, category
     )
 
     response_items = [TestReportDetailResponse.model_validate(d) for d in details]
-    return PaginatedResponse(items=response_items, total=len(response_items))
+    return DetailListResponse(
+        items=response_items,
+        total=len(response_items),
+        counts=DetailCounts(**counts),
+    )
 
 
 @router.get("/log/{task_id}/{case_name}", response_model=ResponseModel, summary="获取用例完整日志")

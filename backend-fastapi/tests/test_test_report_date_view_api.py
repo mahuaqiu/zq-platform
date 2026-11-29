@@ -200,3 +200,29 @@ def test_delete_endpoint_aggregated_name_404_when_empty(monkeypatch):
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(report_api.delete_report("登录模块回归测试", _FakeDB()))
     assert exc_info.value.status_code == 404
+
+
+def test_count_categories():
+    """分类计数口径与 get_details_by_category 一致。"""
+    from core.test_report.service import count_categories
+
+    class _Detail:
+        def __init__(self, case_name, round):
+            self.case_name = case_name
+            self.round = round
+
+    details = [
+        _Detail("case_a", 1), _Detail("case_a", 2), _Detail("case_a", 3),  # 全程失败
+        _Detail("case_b", 3),                                              # 最终失败
+        _Detail("case_c", 1), _Detail("case_c", 2),                        # 不稳定
+    ]
+    counts = count_categories(details)
+    assert counts == {"all": 6, "finalFail": 2, "alwaysFail": 1, "unstable": 1}
+
+
+def test_detail_endpoint_contract_has_counts():
+    """明细接口响应模型含 counts 字段。"""
+    from core.test_report.schema import DetailListResponse
+
+    assert "counts" in DetailListResponse.model_fields
+    assert inspect.signature(report_api.get_report_detail).parameters["response_model"].default is DetailListResponse

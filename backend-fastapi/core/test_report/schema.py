@@ -150,6 +150,19 @@ class DailyStatItem(BaseModel):
     hasFail: bool = False
 
 
+class DetailCounts(BaseModel):
+    """明细分类计数"""
+    all: int = 0
+    finalFail: int = 0
+    alwaysFail: int = 0
+    unstable: int = 0
+
+
+class DetailListResponse(PaginatedResponse[TestReportDetailResponse]):
+    """明细列表响应（附带分类计数）"""
+    counts: Optional[DetailCounts] = None
+
+
 # ==================== 上传相关 ====================
 
 class UploadResponse(BaseModel):

@@ -429,6 +429,27 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             return summary
 
 
+def count_categories(all_details: TypingList) -> dict:
+    """统计各分类的用例数（口径与 get_details_by_category 一致）。"""
+    case_rounds: dict = {}
+    for d in all_details:
+        case_rounds.setdefault(d.case_name, set()).add(d.round)
+
+    max_round = max((d.round for d in all_details), default=1)
+    all_rounds = set(range(1, max_round + 1))
+    last_round_cases = {d.case_name for d in all_details if d.round == max_round}
+
+    return {
+        "all": len(all_details),
+        "finalFail": len(last_round_cases),
+        "alwaysFail": sum(1 for rounds in case_rounds.values() if rounds == all_rounds),
+        "unstable": sum(
+            1 for case_name, rounds in case_rounds.items()
+            if case_name not in last_round_cases
+        ),
+    }
+
+
 class TestReportDetailQueryService:
     """明细查询服务"""
 
@@ -492,3 +513,14 @@ class TestReportDetailQueryService:
                     filtered_details.append(case_detail_map[case_name])
 
         return filtered_details
+
+    @staticmethod
+    async def get_category_counts(db: AsyncSession, task_project_ids: TypingList[str]) -> dict:
+        """明细分类计数（供详情页 Tab 角标）。"""
+        result = await db.execute(
+            select(TestReportDetail).where(
+                TestReportDetail.task_project_id.in_(task_project_ids),
+                TestReportDetail.is_deleted.is_(False)
+            )
+        )
+        return count_categories(list(result.scalars().all()))
