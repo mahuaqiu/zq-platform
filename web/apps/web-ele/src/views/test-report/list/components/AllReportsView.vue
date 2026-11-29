@@ -196,14 +196,17 @@ onMounted(() => {
 
 <style scoped>
 .all-reports {
-  padding: 12px 16px;
+  padding: 16px 20px;
+  background: var(--el-bg-color);
+  border-radius: 10px;
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .toolbar {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding-bottom: 12px;
+  padding-bottom: 14px;
 }
 
 .toolbar-input {

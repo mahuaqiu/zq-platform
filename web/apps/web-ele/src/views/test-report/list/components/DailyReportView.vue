@@ -317,14 +317,19 @@ onMounted(async () => {
 
 <style scoped>
 .daily-view {
-  padding: 12px 16px;
+  padding: 16px 20px;
+  background: var(--el-bg-color);
+  border-radius: 10px;
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .date-strip {
   display: flex;
   gap: 8px;
-  padding-bottom: 12px;
+  padding: 10px 12px;
   overflow-x: auto;
+  background: var(--el-fill-color-lighter);
+  border-radius: 8px;
 }
 
 .date-cell {
@@ -333,7 +338,7 @@ onMounted(async () => {
   text-align: center;
   cursor: pointer;
   color: var(--el-text-color-regular);
-  background: var(--el-fill-color-light);
+  background: transparent;
   border-radius: 8px;
   transition: background-color 0.2s;
 }
@@ -341,6 +346,15 @@ onMounted(async () => {
 .date-cell.is-active {
   color: var(--el-color-white);
   background: var(--el-color-primary);
+  box-shadow: 0 2px 6px var(--el-color-primary-light-5);
+}
+
+.date-cell.is-fail:not(.is-active) {
+  background: var(--el-color-danger-light-9);
+}
+
+.date-cell.is-fail:not(.is-active) .date-value {
+  color: var(--el-color-danger);
 }
 
 .date-cell.is-fail .date-dot {
@@ -380,10 +394,9 @@ onMounted(async () => {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 12px;
-  margin-bottom: 12px;
-  background: var(--el-fill-color-lighter);
-  border-radius: 8px;
+  padding: 14px 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .day-summary-title {
