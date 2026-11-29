@@ -221,8 +221,12 @@ def test_count_categories():
 
 
 def test_detail_endpoint_contract_has_counts():
-    """明细接口响应模型含 counts 字段。"""
+    """明细接口响应模型含 counts 字段（路由级 response_model 校验）。"""
     from core.test_report.schema import DetailListResponse
 
     assert "counts" in DetailListResponse.model_fields
-    assert inspect.signature(report_api.get_report_detail).parameters["response_model"].default is DetailListResponse
+    detail_route = next(
+        r for r in report_api.router.routes
+        if getattr(r, "path", "").endswith("/detail/{task_id}")
+    )
+    assert detail_route.response_model is DetailListResponse
