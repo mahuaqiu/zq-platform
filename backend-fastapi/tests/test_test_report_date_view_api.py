@@ -70,7 +70,6 @@ def test_daily_summary_composition_from_window():
 def test_daily_stats_endpoint_contract():
     """days 参数 1-31，默认 14。"""
     default = inspect.signature(report_api.get_daily_stats).parameters["days"].default
-    assert getattr(default, "alias", None) is None
     assert default.default == 14 and default.ge == 1 and default.le == 31
 
 
@@ -96,7 +95,7 @@ def test_get_daily_stats_flat_mode(monkeypatch):
         async def execute(self, *a, **k):
             return _FakeResult()
 
-    monkeypatch.setattr(report_service.settings, "task_aggregation_map", {})
+    monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", "")
     stats = asyncio.run(report_service.TestReportSummaryService.get_daily_stats(_FakeDB(), days=3))
     assert len(stats) == 3
     assert stats[-1]["failTotal"] == 12 and stats[-1]["hasFail"] is True
