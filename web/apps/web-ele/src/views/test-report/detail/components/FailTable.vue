@@ -125,7 +125,7 @@ onMounted(() => {
   <div class="fail-table">
     <ElTabs v-model="activeTab" class="fail-tabs">
       <ElTabPane
-        v-for="(label, key) in TAB_LABELS"
+        v-for="(_, key) in TAB_LABELS"
         :key="key"
         :label="tabLabel(key as string)"
         :name="key"
