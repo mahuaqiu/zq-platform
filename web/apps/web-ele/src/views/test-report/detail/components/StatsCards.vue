@@ -77,16 +77,16 @@ const compareDisplay = computed(() => {
   display: flex;
   gap: 16px;
   padding: 16px;
-  background: #fff;
+  background: var(--el-bg-color);
 }
 
 .stats-card {
   flex: 1;
   text-align: center;
-  background: #fff;
-  border: 1px solid #e8e8e8;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 12px;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+  box-shadow: var(--el-box-shadow-light);
 }
 
 .stats-card :deep(.el-card__body) {
@@ -102,32 +102,32 @@ const compareDisplay = computed(() => {
   margin-top: 4px;
   font-size: 14px;
   font-weight: 600;
-  color: #111;
+  color: var(--el-text-color-primary);
 }
 
 .stats-sub {
   margin-top: 2px;
   font-size: 11px;
-  color: #111;
+  color: var(--el-text-color-secondary);
 }
 
 .stat-blue {
-  color: #3b82f6;
+  color: var(--el-color-primary);
 }
 
 .stat-green {
-  color: #22c55e;
+  color: var(--el-color-success);
 }
 
 .stat-red {
-  color: #ef4444;
+  color: var(--el-color-danger);
 }
 
 .stat-orange {
-  color: #f59e0b;
+  color: var(--el-color-warning);
 }
 
 .stat-gray {
-  color: #999;
+  color: var(--el-text-color-secondary);
 }
 </style>
