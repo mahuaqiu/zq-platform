@@ -4,6 +4,7 @@
 测试报告工具函数
 """
 import re
+from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
 from app.config import settings
@@ -94,3 +95,22 @@ def should_store_task(task_project_id: Optional[str]) -> bool:
         return True
 
     return task_project_id in all_sub_tasks
+
+
+def business_day_range(date_str: str) -> Tuple[datetime, datetime]:
+    """
+    计算业务日窗口 [D-1 15:00, D 15:00)，含头不含尾。
+
+    早上看"今天"的日报 = 昨天 15:00 之后到今天 15:00 之前的执行。
+
+    :param date_str: 业务日，格式 YYYY-MM-DD
+    :return: (窗口起点, 窗口终点) naive datetime
+    :raises ValueError: 日期格式非法
+    """
+    try:
+        day = datetime.strptime(date_str, "%Y-%m-%d")
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"业务日格式非法，需 YYYY-MM-DD: {date_str!r}") from e
+    start = datetime(day.year, day.month, day.day, 15, 0, 0) - timedelta(days=1)
+    end = datetime(day.year, day.month, day.day, 15, 0, 0)
+    return start, end
