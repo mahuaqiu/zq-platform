@@ -180,10 +180,15 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         return result.scalar_one_or_none()
 
     @classmethod
-    async def get_daily_stats(cls, db: AsyncSession, days: int = 14) -> TypingList[dict]:
-        """最近 N 个业务日的状态点统计（平铺/聚合两模式）"""
+    async def get_daily_stats(
+        cls,
+        db: AsyncSession,
+        days: int = 14,
+        today=None,
+    ) -> TypingList[dict]:
+        """最近 N 个业务日的状态点统计（平铺/聚合两模式；today 供测试注入）"""
         aggregation_map = settings.task_aggregation_map
-        today = datetime.now().date()
+        today = today or datetime.now().date()
 
         if not aggregation_map:
             result = await db.execute(
