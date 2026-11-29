@@ -64,7 +64,7 @@ class Settings(BaseSettings):
     ANALYZE_TIMEOUT_MINUTES: int = 30  # 超时自动分析时间（分钟）
 
     # 测试报告外部访问地址
-    TEST_REPORT_EXTERNAL_BASE_URL: str = "http://192.168.0.102:8000"
+    TEST_REPORT_EXTERNAL_BASE_URL: str = "http://192.168.0.99:8000"
     # 任务聚合配置，JSON格式，如 {"windows_uisdk": ["windows_uisdk1", "windows_uisdk2"]}
     TASK_AGGREGATION_CONFIG: str = ""
 
