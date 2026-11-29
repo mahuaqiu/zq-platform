@@ -7,6 +7,8 @@ from typing import Optional, List
 from datetime import datetime
 from pydantic import BaseModel, Field
 
+from app.base_schema import PaginatedResponse
+
 
 # ==================== 明细相关 ====================
 
@@ -96,6 +98,7 @@ class TestReportListItem(BaseModel):
     fail_total: int = Field(..., alias="failTotal")
     pass_rate: str = Field(..., alias="passRate")
     compare_change: Optional[int] = Field(None, alias="compareChange")
+    rounds: Optional[int] = Field(None, description="最大执行轮次")
 
     class Config:
         populate_by_name = True
@@ -112,6 +115,7 @@ class AggregatedReportSummaryResponse(BaseModel):
     failTotal: int
     passRate: str
     compareChange: int = 0
+    rounds: Optional[int] = None
     roundStats: Optional[List[RoundStatItem]] = None
     failAlways: int = 0
     failUnstable: int = 0
@@ -120,6 +124,21 @@ class AggregatedReportSummaryResponse(BaseModel):
 
     class Config:
         populate_by_name = True
+
+
+class DailySummaryResponse(BaseModel):
+    """日报摘要"""
+    taskCount: int = 0
+    totalCases: int = 0
+    failTotal: int = 0
+    avgPassRate: str = "0%"
+    comparePrevDay: Optional[int] = None
+    lastUpdateTime: Optional[datetime] = None
+
+
+class ReportListResponse(PaginatedResponse):
+    """报告列表响应（日报模式附带摘要）"""
+    dailySummary: Optional[DailySummaryResponse] = None
 
 
 # ==================== 上传相关 ====================
