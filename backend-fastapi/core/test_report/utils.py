@@ -5,7 +5,7 @@
 """
 import re
 from datetime import datetime, timedelta
-from typing import Optional, Tuple
+from typing import List as TypingList, Optional, Tuple
 
 from app.config import settings
 
@@ -114,3 +114,74 @@ def business_day_range(date_str: str) -> Tuple[datetime, datetime]:
     start = datetime(day.year, day.month, day.day, 15, 0, 0) - timedelta(days=1)
     end = datetime(day.year, day.month, day.day, 15, 0, 0)
     return start, end
+
+
+def filter_rows_in_window(rows: TypingList, start: datetime, end: datetime) -> TypingList:
+    """按 execute_time 过滤 [start, end)，execute_time 为 None 的行剔除。"""
+    return [
+        r for r in rows
+        if r.execute_time is not None and start <= r.execute_time < end
+    ]
+
+
+def extract_rounds(round_stats) -> Optional[int]:
+    """从 round_stats 取最大轮次；空返回 None。"""
+    if not round_stats:
+        return None
+    rounds = [item["round"] for item in round_stats if item.get("round")]
+    return max(rounds) if rounds else None
+
+
+def compute_daily_summary(rows: TypingList, prev_fail_total: Optional[int]) -> dict:
+    """
+    当日摘要：任务数/用例总数/失败用例/平均通过率(按用例加权)/较前一日/最近更新时间。
+
+    taskCount 取 len(rows)，适用于已按窗口过滤后的行列表。
+    """
+    task_count = len(rows)
+    total_cases = sum(r.total_cases for r in rows)
+    fail_total = sum(r.fail_total for r in rows)
+    last_time = max((r.execute_time for r in rows if r.execute_time), default=None)
+    return {
+        "taskCount": task_count,
+        "totalCases": total_cases,
+        "failTotal": fail_total,
+        "avgPassRate": calculate_pass_rate(total_cases, fail_total),
+        "comparePrevDay": (fail_total - prev_fail_total) if prev_fail_total is not None else None,
+        "lastUpdateTime": last_time.isoformat() if last_time else None,
+    }
+
+
+def compute_daily_stats(rows: TypingList, days: int, today, groups: Optional[dict] = None) -> TypingList[dict]:
+    """
+    最近 N 个业务日的状态点统计。
+
+    :param rows: 全部 summary 行（groups=None 时按平铺统计）
+    :param days: 天数（含今天所在的业务日，向前数 N 天）
+    :param today: 当前本地 date
+    :param groups: 聚合模式传 dict[组名, rows]，taskCount = 当日有执行的组数
+    """
+    stats = []
+    for offset in range(days - 1, -1, -1):
+        day = today - timedelta(days=offset)
+        start, end = business_day_range(day.strftime("%Y-%m-%d"))
+        if groups is None:
+            day_rows = filter_rows_in_window(rows, start, end)
+            task_count = len(day_rows)
+        else:
+            day_rows = []
+            task_count = 0
+            for group_rows in groups.values():
+                in_window = filter_rows_in_window(group_rows, start, end)
+                if in_window:
+                    task_count += 1
+                    day_rows.extend(in_window)
+        fail_total = sum(r.fail_total for r in day_rows)
+        stats.append({
+            "date": day.strftime("%Y-%m-%d"),
+            "taskCount": task_count,
+            "totalCases": sum(r.total_cases for r in day_rows),
+            "failTotal": fail_total,
+            "hasFail": fail_total > 0,
+        })
+    return stats
