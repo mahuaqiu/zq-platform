@@ -135,11 +135,18 @@ onMounted(() => {
                 }"
               ></div>
             </div>
-            <span :class="getPassRateClass(row.passRate)">{{ row.passRate }}</span>
+            <span :class="getPassRateClass(row.passRate)">{{
+              row.passRate
+            }}</span>
           </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn prop="failTotal" label="失败" min-width="90" align="center">
+      <ElTableColumn
+        prop="failTotal"
+        label="失败"
+        min-width="90"
+        align="center"
+      >
         <template #default="{ row }">
           <ElTag :type="row.failTotal > 0 ? 'danger' : 'success'" size="small">
             {{ row.failTotal }}
@@ -149,7 +156,12 @@ onMounted(() => {
       <ElTableColumn prop="rounds" label="轮次" min-width="70" align="center">
         <template #default="{ row }">{{ row.rounds ?? '--' }}</template>
       </ElTableColumn>
-      <ElTableColumn prop="compareChange" label="同比" min-width="90" align="center">
+      <ElTableColumn
+        prop="compareChange"
+        label="同比"
+        min-width="90"
+        align="center"
+      >
         <template #default="{ row }">
           <span class="compare" :class="getCompareClass(row.compareChange)">
             {{ formatCompareChange(row.compareChange) }}
@@ -158,8 +170,12 @@ onMounted(() => {
       </ElTableColumn>
       <ElTableColumn label="操作" min-width="120" align="center">
         <template #default="{ row }">
-          <ElButton link type="primary" @click="handleViewDetail(row)">详情</ElButton>
-          <ElButton link type="danger" @click="handleDelete(row)">删除</ElButton>
+          <ElButton link type="primary" @click="handleViewDetail(row)">
+            详情
+          </ElButton>
+          <ElButton link type="danger" @click="handleDelete(row)">
+            删除
+          </ElButton>
         </template>
       </ElTableColumn>
     </ElTable>

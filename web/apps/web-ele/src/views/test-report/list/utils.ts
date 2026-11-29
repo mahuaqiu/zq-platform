@@ -6,7 +6,7 @@ function pad(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function toDate(time: null | string): null | Date {
+function toDate(time: null | string): Date | null {
   if (!time) return null;
   const date = new Date(time);
   return Number.isNaN(date.getTime()) ? null : date;
@@ -33,7 +33,10 @@ function parseYmd(date: string): Date {
 }
 
 /** 日报时间线标签：与业务日同日→"今天 HH:mm"，前一天→"昨天 HH:mm"，其余→"MM-DD HH:mm" */
-export function formatDayLabel(time: null | string, businessDate: string): string {
+export function formatDayLabel(
+  time: null | string,
+  businessDate: string,
+): string {
   const date = toDate(time);
   if (!date) return '--';
   const dayStr = ymd(date);

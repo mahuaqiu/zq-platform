@@ -117,7 +117,9 @@ function handlePageChange(page: number) {
 }
 
 function handleViewDetail(row: TestReportListItem) {
-  router.push(`/test-report/detail/${row.taskProjectID}?date=${selectedDate.value}`);
+  router.push(
+    `/test-report/detail/${row.taskProjectID}?date=${selectedDate.value}`,
+  );
 }
 
 async function handleDelete(row: TestReportListItem) {
@@ -177,7 +179,13 @@ onMounted(async () => {
           {{ day.date === todayStr() ? '今天' : day.date.slice(5) }}
         </div>
         <div class="date-dot">
-          {{ day.taskCount === 0 ? '—' : day.failTotal > 0 ? `● ${day.failTotal}败` : '● 全过' }}
+          {{
+            day.taskCount === 0
+              ? '—'
+              : day.failTotal > 0
+                ? `● ${day.failTotal}败`
+                : '● 全过'
+          }}
         </div>
       </div>
     </div>
@@ -199,11 +207,15 @@ onMounted(async () => {
         </div>
         <div class="stat">
           <span class="stat-label">失败用例</span>
-          <span class="stat-value is-danger">{{ dailySummary?.failTotal ?? 0 }}</span>
+          <span class="stat-value is-danger">{{
+            dailySummary?.failTotal ?? 0
+          }}</span>
         </div>
         <div class="stat">
           <span class="stat-label">平均通过率</span>
-          <span class="stat-value is-success">{{ dailySummary?.avgPassRate ?? '0%' }}</span>
+          <span class="stat-value is-success">{{
+            dailySummary?.avgPassRate ?? '0%'
+          }}</span>
         </div>
         <div class="stat">
           <span class="stat-label">较前一日</span>
@@ -215,11 +227,16 @@ onMounted(async () => {
     </div>
 
     <!-- 当日时间线表格 -->
-    <ElEmpty v-if="!loading && tableData.length === 0" description="该日无任务执行" />
+    <ElEmpty
+      v-if="!loading && tableData.length === 0"
+      description="该日无任务执行"
+    />
     <ElTable v-else :data="tableData" v-loading="loading" class="report-table">
       <ElTableColumn label="执行时间" min-width="120">
         <template #default="{ row }">
-          <span class="time-badge">{{ formatDayLabel(row.executeTime, selectedDate) }}</span>
+          <span class="time-badge">{{
+            formatDayLabel(row.executeTime, selectedDate)
+          }}</span>
         </template>
       </ElTableColumn>
       <ElTableColumn
@@ -240,11 +257,18 @@ onMounted(async () => {
                 }"
               ></div>
             </div>
-            <span :class="getPassRateClass(row.passRate)">{{ row.passRate }}</span>
+            <span :class="getPassRateClass(row.passRate)">{{
+              row.passRate
+            }}</span>
           </div>
         </template>
       </ElTableColumn>
-      <ElTableColumn prop="failTotal" label="失败" min-width="90" align="center">
+      <ElTableColumn
+        prop="failTotal"
+        label="失败"
+        min-width="90"
+        align="center"
+      >
         <template #default="{ row }">
           <ElTag :type="row.failTotal > 0 ? 'danger' : 'success'" size="small">
             {{ row.failTotal }}
@@ -254,7 +278,12 @@ onMounted(async () => {
       <ElTableColumn prop="rounds" label="轮次" min-width="70" align="center">
         <template #default="{ row }">{{ row.rounds ?? '--' }}</template>
       </ElTableColumn>
-      <ElTableColumn prop="compareChange" label="同比" min-width="90" align="center">
+      <ElTableColumn
+        prop="compareChange"
+        label="同比"
+        min-width="90"
+        align="center"
+      >
         <template #default="{ row }">
           <span class="compare" :class="getCompareClass(row.compareChange)">
             {{ formatCompareChange(row.compareChange) }}
@@ -263,8 +292,12 @@ onMounted(async () => {
       </ElTableColumn>
       <ElTableColumn label="操作" min-width="120" align="center">
         <template #default="{ row }">
-          <ElButton link type="primary" @click="handleViewDetail(row)">详情</ElButton>
-          <ElButton link type="danger" @click="handleDelete(row)">删除</ElButton>
+          <ElButton link type="primary" @click="handleViewDetail(row)">
+            详情
+          </ElButton>
+          <ElButton link type="danger" @click="handleDelete(row)">
+            删除
+          </ElButton>
         </template>
       </ElTableColumn>
     </ElTable>

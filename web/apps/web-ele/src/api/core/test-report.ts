@@ -129,7 +129,9 @@ export async function getReportListApi(params: {
 /**
  * 获取最近 N 个业务日状态点（日期横条）
  */
-export async function getDailyStatsApi(days = 14): Promise<{ items: DailyStat[] }> {
+export async function getDailyStatsApi(
+  days = 14,
+): Promise<{ items: DailyStat[] }> {
   return requestClient.get(`${BASE_URL}/daily-stats`, { params: { days } });
 }
 

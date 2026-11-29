@@ -20,13 +20,19 @@ describe('formatExecuteTime', () => {
 
 describe('formatDayLabel', () => {
   it('labels same business date as 今天', () => {
-    expect(formatDayLabel('2026-03-29T03:30:00', '2026-03-29')).toBe('今天 03:30');
+    expect(formatDayLabel('2026-03-29T03:30:00', '2026-03-29')).toBe(
+      '今天 03:30',
+    );
   });
   it('labels previous day as 昨天', () => {
-    expect(formatDayLabel('2026-03-28T22:41:00', '2026-03-29')).toBe('昨天 22:41');
+    expect(formatDayLabel('2026-03-28T22:41:00', '2026-03-29')).toBe(
+      '昨天 22:41',
+    );
   });
   it('labels other days as MM-DD HH:mm', () => {
-    expect(formatDayLabel('2026-03-26T10:00:00', '2026-03-29')).toBe('03-26 10:00');
+    expect(formatDayLabel('2026-03-26T10:00:00', '2026-03-29')).toBe(
+      '03-26 10:00',
+    );
   });
   it('returns -- for null', () => {
     expect(formatDayLabel(null, '2026-03-29')).toBe('--');

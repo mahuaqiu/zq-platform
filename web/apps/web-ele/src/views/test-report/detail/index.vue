@@ -97,10 +97,14 @@ onMounted(() => {
       <div class="ai-analysis">
         <div class="ai-title">
           AI 分析结论
-          <span v-if="summary?.analysisStatus === 'done'" class="ai-badge is-done"
+          <span
+            v-if="summary?.analysisStatus === 'done'"
+            class="ai-badge is-done"
             >分析完成</span
           >
-          <span v-else-if="summary?.analysisStatus === 'pending'" class="ai-badge is-pending"
+          <span
+            v-else-if="summary?.analysisStatus === 'pending'"
+            class="ai-badge is-pending"
             >分析中</span
           >
           <span v-else class="ai-badge is-none">未触发</span>
