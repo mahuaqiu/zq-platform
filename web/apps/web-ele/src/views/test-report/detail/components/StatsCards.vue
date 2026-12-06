@@ -43,6 +43,10 @@ const compareDisplay = computed(() => {
       <div class="stats-value stat-green">{{ summary?.passRate ?? '--' }}</div>
     </ElCard>
     <ElCard class="stats-card">
+      <div class="stats-label">成功总数</div>
+      <div class="stats-value stat-green">{{ summary?.passTotal ?? '--' }}</div>
+    </ElCard>
+    <ElCard class="stats-card">
       <div class="stats-label">失败总数</div>
       <div class="stats-value stat-red">{{ summary?.failTotal ?? '--' }}</div>
     </ElCard>

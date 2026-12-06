@@ -25,6 +25,7 @@ export interface TestReportListItem {
   totalCases: number;
   executeTotal: number;
   failTotal: number;
+  passTotal: number;
   passRate: string;
   compareChange: null | number;
   rounds?: null | number;
@@ -72,6 +73,7 @@ export interface TestReportSummary {
   totalCases: number;
   executeTotal: number;
   failTotal: number;
+  passTotal: number;
   passRate: string;
   compareChange: null | number;
   lastFailTotal: null | number;

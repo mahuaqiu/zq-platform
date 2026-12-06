@@ -1,0 +1,144 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""
+@File: test_test_report_upload_api.py
+@Desc: 上报接口单测：上传日志按 HTML 文件留痕、taskName 可选、上报后触发汇总刷新
+"""
+import pytest
+
+from core.test_report import api as report_api
+from core.test_report.schema import FailReportCreate
+from tests.report_test_support import T0, add_upload, read_upload_logs, seed
+
+
+class FakeUploadFile:
+    def __init__(self, filename):
+        self.filename = filename
+
+    async def read(self, size=-1):
+        return b"<html>report</html>"
+
+
+class EmptyResult:
+    """查询不到任何行时的结果对象"""
+
+    def scalar_one_or_none(self):
+        return None
+
+
+class RecordingQueue:
+    """替身队列：只记录入队的任务 ID"""
+
+    def __init__(self):
+        self.requested = []
+
+    def request(self, task_id):
+        self.requested.append(task_id)
+
+
+@pytest.fixture
+def upload_env(tmp_path, monkeypatch):
+    """HTML 落到临时目录；不带聚合过滤；刷新队列换成记录器"""
+    monkeypatch.setattr(report_api.settings, "TASK_AGGREGATION_CONFIG", "")
+    monkeypatch.setattr(report_api.settings, "TEST_REPORT_HTML_PATH", str(tmp_path))
+    queue = RecordingQueue()
+    monkeypatch.setattr(report_api, "summary_refresh_queue", queue)
+    return queue
+
+
+async def upload(db, file_name="a.html", **overrides):
+    # 直接调用端点函数时 Form 默认值不会被解析，所有参数都显式传
+    params = dict(
+        taskProjectID="t-1", round=1, testcaseBlockID="blk-1", taskName=None,
+        file=FakeUploadFile(file_name), db=db,
+    )
+    params.update(overrides)
+    return await report_api.upload_html(**params)
+
+
+class TestUploadLog:
+    async def test_each_html_file_in_same_block_gets_its_own_row(self, report_db, upload_env):
+        """同一个 block 目录下分批上传多个 HTML：各留一行，互不覆盖"""
+        await upload(report_db, "a.html")
+        await upload(report_db, "b.html", taskName="登录回归")
+        await upload(report_db, "c.html", taskName="登录回归")
+
+        logs = read_upload_logs(report_db, "t-1")
+        assert [(log.round, log.testcase_block_id, log.file_name) for log in logs] == [
+            (1, "blk-1", "a.html"), (1, "blk-1", "b.html"), (1, "blk-1", "c.html"),
+        ]
+
+    async def test_reuploading_same_file_updates_instead_of_adding(self, report_db, upload_env, monkeypatch):
+        await upload(report_db, "a.html")
+
+        monkeypatch.setattr(report_api.settings, "TEST_REPORT_EXTERNAL_BASE_URL", "http://host-b")
+        await upload(report_db, "a.html", taskName="登录回归")
+
+        logs = read_upload_logs(report_db, "t-1")
+        assert len(logs) == 1
+        assert logs[0].file_url == "http://host-b/test-reports-html/t-1/1/blk-1/a.html"
+        assert logs[0].task_name == "登录回归"  # 后补的 taskName 会写上
+
+    async def test_task_name_is_optional_and_truncated_to_100(self, report_db, upload_env):
+        await upload(report_db, "a.html")
+        await upload(report_db, "b.html", taskName="名" * 150)
+
+        logs = {log.file_name: log for log in read_upload_logs(report_db, "t-1")}
+        assert logs["a.html"].task_name is None
+        assert logs["b.html"].task_name == "名" * 100
+
+    async def test_unique_key_conflict_falls_back_to_updating_existing_row(self, report_db, upload_env):
+        """并发重复上传撞唯一键：回滚后改成更新已存在的那一行，不新增也不报错"""
+        add_upload(report_db, "t-1", 1, "a.html")  # 另一个请求已经提交了同一个文件
+        await seed(report_db)
+        real_execute = report_db.execute
+        state = {"blind": True}
+
+        async def execute_once_blind(stmt):
+            # 第一次查上传日志时假装没查到（那时对方还没提交）
+            if state["blind"] and "FROM test_report_upload_log" in str(stmt):
+                state["blind"] = False
+                return EmptyResult()
+            return await real_execute(stmt)
+
+        report_db.execute = execute_once_blind
+
+        response = await upload(report_db, "a.html")
+
+        assert response.message == "上传成功"
+        logs = read_upload_logs(report_db, "t-1")
+        assert len(logs) == 1
+        assert logs[0].file_url == response.data["url"]
+
+
+class TestRefreshTrigger:
+    async def test_upload_requests_summary_refresh(self, report_db, upload_env):
+        await upload(report_db, "a.html")
+
+        assert upload_env.requested == ["t-1"]
+
+    async def test_fail_report_requests_summary_refresh(self, report_db, upload_env):
+        response = await report_api.report_fail(
+            FailReportCreate(
+                taskProjectID="t-2", taskName="登录回归", caseName="用例A", caseFailStep="步骤A",
+                caseFailLog="log", failReason="reason", round=1, testcaseBlockID="blk-1",
+                logUrl=None, failTime=T0,
+            ),
+            db=report_db,
+        )
+
+        assert response.message == "上报成功"
+        assert upload_env.requested == ["t-2"]
+
+    async def test_filtered_out_task_is_neither_stored_nor_queued(self, report_db, monkeypatch, tmp_path):
+        """聚合配置过滤掉的任务：不落库、不入队"""
+        monkeypatch.setattr(report_api.settings, "TASK_AGGREGATION_CONFIG", '{"g": ["t-known"]}')
+        monkeypatch.setattr(report_api.settings, "TEST_REPORT_HTML_PATH", str(tmp_path))
+        queue = RecordingQueue()
+        monkeypatch.setattr(report_api, "summary_refresh_queue", queue)
+
+        response = await upload(report_db, "a.html", taskProjectID="t-other")
+
+        assert response.message == "上传成功"
+        assert read_upload_logs(report_db, "t-other") == []
+        assert queue.requested == []

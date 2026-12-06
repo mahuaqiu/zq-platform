@@ -9,11 +9,13 @@
 ```json
 {
   "template_id": "模板ID",
-  "machine_ids": ["机器ID1", "机器ID2"],
+  "machine_ips": ["192.168.1.10", "192.168.1.11"],
   "command": "dir C:\\Users"
 }
 ```
 
+- 目标机器用 `machine_ids`（平台内部机器ID）或 `machine_ips`（执行机 IP）指定，**至少提供一个，可混用**。页面"复制 Python 脚本"生成的脚本使用 `machine_ips`。
+- `machine_ips` 由平台按 IP 精确解析为可下发的执行机（windows/mac）；有 IP 匹配不到时返回 404，`detail` 带回未匹配的 IP。
 - `command` 仅 command 类型模板使用，传 `null` 表示使用模板中保存的命令。
 - command 类型为异步执行，响应携带 `task_id`；config/script 类型为同步下发，响应含每台机器的成功/失败明细。
 - 也可用免鉴权的 `POST /api/core/config-template/deploy-script`（按脚本名+机器模板名触发，仅限脚本类型模板）。
@@ -113,7 +115,7 @@ BASE_URL = "http://平台地址/basic-api"
 # 下发命令并轮询结果
 resp = requests.post(BASE_URL + "/api/core/config-template/deploy", json={
     "template_id": "xxx",
-    "machine_ids": ["m1", "m2"],
+    "machine_ips": ["192.168.1.10", "192.168.1.11"],
     "command": None,
 }, timeout=10)
 task_id = resp.json()["task_id"]

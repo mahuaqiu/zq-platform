@@ -46,18 +46,6 @@ async def init_scheduler_jobs():
             'remark': '内部任务，自动管理',
         },
         {
-            'name': '测试报告分析',
-            'code': 'test_report_analyze',
-            'description': '检查超时的测试报告并触发汇总分析',
-            'group': 'test_report',
-            'trigger_type': 'interval',
-            'interval_seconds': 300,  # 每5分钟
-            'task_func': 'core.test_report.scheduler.check_and_analyze_timeout_reports',
-            'status': 1,  # 启用
-            'priority': 5,
-            'remark': '内部任务，自动管理',
-        },
-        {
             'name': '测试报告清理',
             'code': 'test_report_cleanup',
             'description': '清理过期的测试报告文件和数据库记录',

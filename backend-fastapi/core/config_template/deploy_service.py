@@ -19,7 +19,7 @@ from core.config_template.service import SUPPORTED_CONFIG_DEVICE_TYPES
 from core.env_machine.model import EnvMachine
 
 if TYPE_CHECKING:
-    from core.config_template.schema import DeployResponse
+    from core.config_template.schema import DeployRequest, DeployResponse
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,36 @@ logger = logging.getLogger(__name__)
 COMMAND_BATCH_SIZE = 20
 # 单批并发机器数上限：与配置/命令下发的批量上限对齐，避免一次性打爆 worker 网络层
 SCRIPT_DEPLOY_BATCH_SIZE = 20
+
+
+async def resolve_deploy_machine_ids(db: AsyncSession, data: "DeployRequest") -> List[str]:
+    """把请求里的 machine_ids 与 machine_ips 合并为机器 ID 列表（保持请求顺序，去重）。
+
+    IP 只在支持宿主机下发的执行机（windows/mac，未删除、非虚拟）中精确匹配，
+    同一 IP 下挂的移动/鸿蒙设备不会命中；有 IP 未匹配到时抛 ValueError，
+    由 API 层转成 404 并把未匹配的 IP 带回给调用方。
+    """
+    machine_ids = [machine_id for machine_id in (data.machine_ids or []) if machine_id]
+    ips = [ip for ip in (data.machine_ips or []) if ip]
+    if ips:
+        result = await db.execute(
+            select(EnvMachine).where(
+                and_(
+                    EnvMachine.ip.in_(ips),
+                    EnvMachine.is_deleted == False,  # noqa: E712
+                    EnvMachine.is_virtual.is_(False),
+                    EnvMachine.device_type.in_(sorted(SUPPORTED_CONFIG_DEVICE_TYPES)),
+                )
+            )
+        )
+        machine_id_by_ip = {}
+        for machine in result.scalars().all():
+            machine_id_by_ip.setdefault(machine.ip, str(machine.id))
+        missing = [ip for ip in ips if ip not in machine_id_by_ip]
+        if missing:
+            raise ValueError(f"未找到以下 IP 对应的可下发执行机: {', '.join(missing)}")
+        machine_ids.extend(machine_id_by_ip[ip] for ip in ips)
+    return list(dict.fromkeys(machine_ids))
 
 
 class CommandDeployService:

@@ -10,7 +10,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, ValidationInfo
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, ValidationInfo
 
 
 class ConfigTemplateCreate(BaseModel):
@@ -93,13 +93,21 @@ class ConfigTemplateResponse(BaseModel):
 class DeployRequest(BaseModel):
     """下发配置请求 Schema"""
     template_id: str = Field(..., description="模板ID")
-    machine_ids: List[str] = Field(..., description="机器ID列表")
+    machine_ids: Optional[List[str]] = Field(None, description="机器ID列表")
+    machine_ips: Optional[List[str]] = Field(None, description="机器IP列表（由平台解析为执行机）")
     # command 类型时支持覆盖命令内容
     command: Optional[str] = Field(None, description="命令内容（仅command类型使用，可选覆盖）")
     # command 类型时支持覆盖命令超时时间(秒)
     timeout: Optional[int] = Field(
         None, ge=1, le=3600, description="命令超时时间(秒)，覆盖模板设置"
     )
+
+    @model_validator(mode="after")
+    def validate_machine_targets(self) -> "DeployRequest":
+        # machine_ids 与 machine_ips 至少提供一个，可混用
+        if not self.machine_ids and not self.machine_ips:
+            raise ValueError("machine_ids 与 machine_ips 至少提供一个")
+        return self
 
 
 class DeployDetail(BaseModel):

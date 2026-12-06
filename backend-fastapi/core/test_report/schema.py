@@ -71,6 +71,7 @@ class TestReportSummaryResponse(BaseModel):
     total_cases: int = Field(..., alias="totalCases")
     execute_total: int = Field(..., alias="executeTotal")
     fail_total: int = Field(..., alias="failTotal")
+    pass_total: int = Field(..., alias="passTotal")  # 成功总数 = 用例总数 − 最终失败，接口计算
     pass_rate: str = Field(..., alias="passRate")
     compare_change: Optional[int] = Field(None, alias="compareChange")
     last_fail_total: Optional[int] = Field(None, alias="lastFailTotal")
@@ -96,6 +97,7 @@ class TestReportListItem(BaseModel):
     total_cases: int = Field(..., alias="totalCases")
     execute_total: int = Field(..., alias="executeTotal")
     fail_total: int = Field(..., alias="failTotal")
+    pass_total: int = Field(..., alias="passTotal")  # 成功总数 = 用例总数 − 最终失败，接口计算
     pass_rate: str = Field(..., alias="passRate")
     compare_change: Optional[int] = Field(None, alias="compareChange")
     rounds: Optional[int] = Field(None, description="最大执行轮次")
@@ -113,6 +115,7 @@ class AggregatedReportSummaryResponse(BaseModel):
     totalCases: int
     executeTotal: int
     failTotal: int
+    passTotal: int = 0  # 成功总数，组内各子任务的和
     passRate: str
     compareChange: int = 0
     rounds: Optional[int] = None
