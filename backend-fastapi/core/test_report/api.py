@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.base_schema import PaginatedResponse, ResponseModel
+from app.base_schema import ResponseModel
 from utils.logging_config import get_logger
 
 from core.test_report.schema import (
@@ -34,9 +34,9 @@ from core.test_report.schema import (
 from core.test_report.service import (
     TestReportSummaryService,
     TestReportDetailQueryService,
-    count_categories,
 )
 from core.test_report.model import TestReportDetail, TestReportUploadLog, TestReportSummary
+from core.test_report.refresh_queue import summary_refresh_queue
 from core.test_report.utils import (
     should_store_task,
     business_day_range,
@@ -64,6 +64,71 @@ def _cleanup_html_dir(html_path: Path) -> bool:
         return False
     shutil.rmtree(html_path)
     return True
+
+
+# 上传日志里任务名称字段的最大长度
+MAX_TASK_NAME_LENGTH = 100
+
+
+def _normalize_task_name(task_name: Optional[str]) -> Optional[str]:
+    """上报携带的任务名称：没带就是 None；超过 100 字符截断，不拒绝上传"""
+    if not task_name:
+        return None
+    return task_name[:MAX_TASK_NAME_LENGTH]
+
+
+async def save_upload_log(
+    db: AsyncSession,
+    task_project_id: str,
+    round: int,
+    testcase_block_id: str,
+    file_name: str,
+    url: str,
+    task_name: Optional[str] = None,
+) -> None:
+    """写入或更新一行上传日志：一个 HTML 文件一行，同一个文件重复上传只更新地址和时间"""
+    async def load_record() -> Optional[TestReportUploadLog]:
+        result = await db.execute(
+            select(TestReportUploadLog).where(
+                TestReportUploadLog.task_project_id == task_project_id,
+                TestReportUploadLog.round == round,
+                TestReportUploadLog.testcase_block_id == testcase_block_id,
+                TestReportUploadLog.file_name == file_name,
+                TestReportUploadLog.is_deleted.is_(False),
+            )
+        )
+        return result.scalar_one_or_none()
+
+    def apply_update(record: TestReportUploadLog) -> None:
+        record.file_url = url
+        record.upload_time = datetime.now()
+        if task_name:
+            record.task_name = task_name
+
+    record = await load_record()
+    if record is not None:
+        apply_update(record)
+    else:
+        db.add(TestReportUploadLog(
+            task_project_id=task_project_id,
+            round=round,
+            testcase_block_id=testcase_block_id,
+            file_name=file_name,
+            file_url=url,
+            task_name=task_name,
+        ))
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        # 并发重复上传撞唯一键：回滚后改成更新已存在的那一行
+        await db.rollback()
+        record = await load_record()
+        if record is not None:
+            apply_update(record)
+            await db.commit()
+
+
 router = APIRouter(prefix="/test-report", tags=["测试报告"])
 
 
@@ -95,6 +160,9 @@ async def report_fail(
     db.add(detail)
     await db.commit()
 
+    # 触发汇总重算：只是入队（内存集合），不等待计算
+    summary_refresh_queue.request(data.task_project_id)
+
     return ResponseModel(message="上报成功")
 
 
@@ -103,6 +171,7 @@ async def upload_html(
     taskProjectID: str = Form(..., description="任务项目ID"),
     round: int = Form(..., description="执行轮次"),
     testcaseBlockID: str = Form(..., description="用例块ID"),
+    taskName: Optional[str] = Form(None, description="任务名称（可选，超过100字符截断）"),
     file: UploadFile = File(..., description="HTML 文件"),
     db: AsyncSession = Depends(get_db)
 ):
@@ -142,49 +211,19 @@ async def upload_html(
     # 构建完整 URL
     url = f"{settings.TEST_REPORT_EXTERNAL_BASE_URL}/test-reports-html/{taskProjectID}/{round}/{testcaseBlockID}/{safe_filename}"
 
-    # 记录上传日志（幂等处理）
-    result = await db.execute(
-        select(TestReportUploadLog).where(
-            TestReportUploadLog.task_project_id == taskProjectID,
-            TestReportUploadLog.round == round,
-            TestReportUploadLog.testcase_block_id == testcaseBlockID,
-            TestReportUploadLog.is_deleted.is_(False)
-        )
+    # 记录上传日志：按「任务 + 轮次 + block + 文件名」判重
+    await save_upload_log(
+        db,
+        task_project_id=taskProjectID,
+        round=round,
+        testcase_block_id=testcaseBlockID,
+        file_name=safe_filename,
+        url=url,
+        task_name=_normalize_task_name(taskName),
     )
-    record = result.scalar_one_or_none()
 
-    if record:
-        record.file_url = url
-        record.file_name = safe_filename
-        record.upload_time = datetime.now()
-    else:
-        log = TestReportUploadLog(
-            task_project_id=taskProjectID,
-            round=round,
-            testcase_block_id=testcaseBlockID,
-            file_name=safe_filename,
-            file_url=url,
-        )
-        db.add(log)
-
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        result = await db.execute(
-            select(TestReportUploadLog).where(
-                TestReportUploadLog.task_project_id == taskProjectID,
-                TestReportUploadLog.round == round,
-                TestReportUploadLog.testcase_block_id == testcaseBlockID,
-                TestReportUploadLog.is_deleted.is_(False)
-            )
-        )
-        record = result.scalar_one_or_none()
-        if record:
-            record.file_url = url
-            record.file_name = safe_filename
-            record.upload_time = datetime.now()
-            await db.commit()
+    # 触发汇总重算：只是入队（内存集合），不等待计算
+    summary_refresh_queue.request(taskProjectID)
 
     return ResponseModel(message="上传成功", data={"url": url})
 
@@ -221,6 +260,7 @@ async def get_report_list(
                 totalCases=item.total_cases,
                 executeTotal=item.execute_total,
                 failTotal=item.fail_total,
+                passTotal=item.pass_total,
                 passRate=item.pass_rate,
                 compareChange=item.compare_change,
                 rounds=extract_rounds(item.round_stats),
@@ -280,6 +320,7 @@ async def get_report_summary(
             total_cases=summary.total_cases,
             execute_total=summary.execute_total,
             fail_total=summary.fail_total,
+            pass_total=summary.pass_total,
             pass_rate=summary.pass_rate,
             compare_change=summary.compare_change,
             last_fail_total=None,
@@ -314,10 +355,13 @@ async def get_report_detail(
             raise HTTPException(status_code=404, detail="报告不存在")
         task_project_ids = [task_id]
 
-    counts = await TestReportDetailQueryService.get_category_counts(db, task_project_ids)
+    # 最后一轮取上传日志与失败记录的最大轮次，分类计数和分类列表共用，与汇总口径一致
+    last_round = await TestReportDetailQueryService.get_last_round(db, task_project_ids)
+
+    counts = await TestReportDetailQueryService.get_category_counts(db, task_project_ids, last_round)
 
     details = await TestReportDetailQueryService.get_details_by_category(
-        db, task_project_ids, category
+        db, task_project_ids, category, last_round
     )
 
     response_items = [TestReportDetailResponse.model_validate(d) for d in details]

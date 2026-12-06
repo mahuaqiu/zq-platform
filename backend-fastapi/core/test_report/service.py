@@ -5,7 +5,6 @@
 """
 from typing import List, Optional, Tuple, List as TypingList
 from datetime import datetime, timedelta
-from collections import Counter
 
 from sqlalchemy import select, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,8 +13,8 @@ from app.base_service import BaseService
 from app.config import settings
 from core.test_report.model import TestReportDetail, TestReportSummary, TestReportUploadLog
 from core.test_report.schema import FailReportCreate
+from core.test_report.summary_refresh import ensure_fresh
 from core.test_report.utils import (
-    parse_task_base_name,
     calculate_pass_rate,
     business_day_range,
     compute_daily_summary,
@@ -33,6 +32,7 @@ class AggregatedReportSummary:
         self.total_cases = sum(s.total_cases for s in summaries)
         self.execute_total = sum(s.execute_total for s in summaries)
         self.fail_total = sum(s.fail_total for s in summaries)
+        self.pass_total = sum(s.pass_total for s in summaries)
         self.pass_rate = self._calculate_pass_rate()
         self.execute_time = max((s.execute_time for s in summaries if s.execute_time), default=None)
         self.compare_change = sum(s.compare_change or 0 for s in summaries)
@@ -166,6 +166,9 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         result = await db.execute(query)
         items = list(result.scalars().all())
 
+        # 读时校验：当页里落后于原始数据的行先同步重算，再返回
+        await ensure_fresh(db, items)
+
         return items, total, daily_summary
 
     @classmethod
@@ -242,13 +245,15 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             summaries = list(result.scalars().all())
             stats_rows.extend(summaries)
 
+            shown = summaries
             if business_date:
                 start, end = business_day_range(business_date)
-                summaries = filter_rows_in_window(summaries, start, end)
-                if not summaries:
+                shown = filter_rows_in_window(summaries, start, end)
+                if not shown:
                     continue  # 组内当晚无执行 → 该组当日不出现（spec §5.2）
-            if summaries:
-                aggregated_items.append(AggregatedReportSummary(aggregated_name, summaries))
+            # 读时校验：只看参与展示的子任务行（按业务日查询时即窗口内的）
+            await ensure_fresh(db, shown)
+            aggregated_items.append(AggregatedReportSummary(aggregated_name, shown))
 
         if business_date:
             start, end = business_day_range(business_date)
@@ -274,168 +279,28 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
                 )
             )
             summaries = list(result.scalars().all())
-            if summaries:
-                return AggregatedReportSummary(name, summaries)
-            return None
-        return await cls.get_by_task_id(db, name)
-
-    @classmethod
-    async def analyze_summary(cls, db: AsyncSession, task_id: str) -> TestReportSummary:
-        """
-        执行汇总分析
-
-        :param db: 数据库会话
-        :param task_id: 任务执行ID
-        :return: 汇总记录
-        """
-        # 1. 查询所有明细
-        result = await db.execute(
-            select(TestReportDetail).where(
-                TestReportDetail.task_project_id == task_id,
-                TestReportDetail.is_deleted.is_(False)
-            ).order_by(TestReportDetail.round)
-        )
-        details = list(result.scalars().all())
-
-        if not details:
-            raise ValueError(f"未找到 task_id={task_id} 的明细记录")
-
-        first_detail = details[0]
-        task_name = first_detail.task_name
-
-        # 从 UploadLog 统计用例数
-        total_result = await db.execute(
-            select(func.count()).select_from(TestReportUploadLog).where(
-                TestReportUploadLog.task_project_id == task_id,
-                TestReportUploadLog.round == 1,
-                TestReportUploadLog.is_deleted.is_(False)
-            )
-        )
-        total_cases = total_result.scalar() or 0
-
-        execute_result = await db.execute(
-            select(func.count()).select_from(TestReportUploadLog).where(
-                TestReportUploadLog.task_project_id == task_id,
-                TestReportUploadLog.is_deleted.is_(False)
-            )
-        )
-        execute_total = execute_result.scalar() or 0
-
-        # 2. 统计各轮次失败数
-        round_fail_counts = Counter(d.round for d in details)
-        max_round = max(round_fail_counts.keys())
-        round_stats = [
-            {"round": r, "fail_count": round_fail_counts.get(r, 0)}
-            for r in range(1, max_round + 1)
-        ]
-
-        # 3. 统计最后一轮失败的用例（本轮失败）
-        last_round = max_round
-        last_round_cases = {d.case_name for d in details if d.round == last_round}
-        fail_total = len(last_round_cases)
-
-        # 4. 统计每轮都失败的用例（全程失败）
-        all_rounds = set(range(1, max_round + 1))
-        case_rounds = {}
-        for d in details:
-            if d.case_name not in case_rounds:
-                case_rounds[d.case_name] = set()
-            case_rounds[d.case_name].add(d.round)
-
-        fail_always = sum(
-            1 for case_name, rounds in case_rounds.items()
-            if rounds == all_rounds
-        )
-
-        # 5. 统计不稳定用例（前几轮失败，最后一轮无记录）
-        fail_unstable = sum(
-            1 for case_name, rounds in case_rounds.items()
-            if case_name not in last_round_cases and len(rounds) > 0
-        )
-
-        # 6. 统计失败步骤分布
-        step_counter = Counter(d.case_fail_step for d in details)
-        step_distribution = [
-            {"step": step, "count": count}
-            for step, count in step_counter.most_common(20)
-        ]
-
-        # 7. 计算通过率
-        pass_rate = calculate_pass_rate(total_cases, fail_total)
-
-        # 8. 查询上次执行记录
-        task_base_name = parse_task_base_name(task_name)
-        execute_time = min(d.fail_time or d.sys_create_datetime for d in details)
-
-        last_summary = await db.execute(
-            select(TestReportSummary).where(
-                TestReportSummary.task_base_name == task_base_name,
-                TestReportSummary.execute_time < execute_time,
-                TestReportSummary.is_deleted.is_(False)
-            ).order_by(desc(TestReportSummary.execute_time)).limit(1)
-        )
-        last_record = last_summary.scalar_one_or_none()
-
-        compare_change = None
-        last_fail_total = None
-        if last_record:
-            last_fail_total = last_record.fail_total
-            compare_change = fail_total - last_fail_total
-
-        # 9. 创建或更新汇总记录
-        existing = await cls.get_by_task_id(db, task_id)
-        if existing:
-            # 更新
-            existing.task_base_name = task_base_name
-            existing.total_cases = total_cases
-            existing.execute_total = execute_total
-            existing.fail_total = fail_total
-            existing.pass_rate = pass_rate
-            existing.compare_change = compare_change
-            existing.last_fail_total = last_fail_total
-            existing.round_stats = round_stats
-            existing.fail_always = fail_always
-            existing.fail_unstable = fail_unstable
-            existing.step_distribution = step_distribution
-            existing.execute_time = execute_time
-            existing.last_report_time = datetime.now()
-            existing.analysis_status = "pending"
-            await db.commit()
-            await db.refresh(existing)
-            return existing
-        else:
-            # 创建
-            summary = TestReportSummary(
-                task_project_id=task_id,
-                task_name=task_name,
-                task_base_name=task_base_name,
-                total_cases=total_cases,
-                execute_total=execute_total,
-                fail_total=fail_total,
-                pass_rate=pass_rate,
-                compare_change=compare_change,
-                last_fail_total=last_fail_total,
-                round_stats=round_stats,
-                fail_always=fail_always,
-                fail_unstable=fail_unstable,
-                step_distribution=step_distribution,
-                execute_time=execute_time,
-                last_report_time=datetime.now(),
-                analysis_status="pending"
-            )
-            db.add(summary)
-            await db.commit()
-            await db.refresh(summary)
-            return summary
+            if not summaries:
+                return None
+            await ensure_fresh(db, summaries)
+            return AggregatedReportSummary(name, summaries)
+        summary = await cls.get_by_task_id(db, name)
+        if summary is not None:
+            await ensure_fresh(db, [summary])
+        return summary
 
 
-def count_categories(all_details: TypingList) -> dict:
-    """统计各分类的用例数（口径与 get_details_by_category 一致）。"""
+def count_categories(all_details: TypingList, last_round: Optional[int] = None) -> dict:
+    """
+    统计各分类的用例数（口径与 get_details_by_category 一致）。
+
+    last_round 是本次执行的最大轮次（上传日志与失败记录里出现过的最大值，由
+    TestReportDetailQueryService.get_last_round 给出），不传时退回明细里的最大轮次。
+    """
     case_rounds: dict = {}
     for d in all_details:
         case_rounds.setdefault(d.case_name, set()).add(d.round)
 
-    max_round = max((d.round for d in all_details), default=1)
+    max_round = last_round or max((d.round for d in all_details), default=1)
     all_rounds = set(range(1, max_round + 1))
     last_round_cases = {d.case_name for d in all_details if d.round == max_round}
 
@@ -454,10 +319,29 @@ class TestReportDetailQueryService:
     """明细查询服务"""
 
     @staticmethod
+    async def get_last_round(db: AsyncSession, task_project_ids: TypingList[str]) -> int:
+        """
+        最大的执行轮次：上传日志与失败明细里出现过的最大值，与汇总口径一致；没有数据返回 0。
+
+        重跑后全部通过的执行，最后一轮没有失败记录，只能从上传日志里知道它存在。
+        """
+        last_round = 0
+        for model in (TestReportUploadLog, TestReportDetail):
+            result = await db.execute(
+                select(func.max(model.round)).where(
+                    model.task_project_id.in_(task_project_ids),
+                    model.is_deleted.is_(False)
+                )
+            )
+            last_round = max(last_round, result.scalar() or 0)
+        return last_round
+
+    @staticmethod
     async def get_details_by_category(
         db: AsyncSession,
         task_project_ids: TypingList[str],  # 改为列表，支持聚合查询
-        category: str = "all"
+        category: str = "all",
+        last_round: Optional[int] = None,
     ) -> List[TestReportDetail]:
         """
         按分类获取明细（支持多 task_project_id）
@@ -465,6 +349,7 @@ class TestReportDetailQueryService:
         :param db: 数据库会话
         :param task_project_ids: 任务执行ID列表
         :param category: 分类（all/final_fail/always_fail/unstable）
+        :param last_round: 本次执行的最大轮次，不传时退回明细里的最大轮次
         :return: 明细列表
         """
         # 先获取所有明细
@@ -488,7 +373,7 @@ class TestReportDetailQueryService:
             case_rounds[d.case_name].add(d.round)
             case_detail_map[d.case_name] = d
 
-        max_round = max((d.round for d in all_details), default=1)
+        max_round = last_round or max((d.round for d in all_details), default=1)
         last_round_cases = {d.case_name for d in all_details if d.round == max_round}
 
         filtered_details = []
@@ -515,7 +400,9 @@ class TestReportDetailQueryService:
         return filtered_details
 
     @staticmethod
-    async def get_category_counts(db: AsyncSession, task_project_ids: TypingList[str]) -> dict:
+    async def get_category_counts(
+        db: AsyncSession, task_project_ids: TypingList[str], last_round: Optional[int] = None
+    ) -> dict:
         """明细分类计数（供详情页 Tab 角标）。"""
         result = await db.execute(
             select(TestReportDetail).where(
@@ -523,4 +410,4 @@ class TestReportDetailQueryService:
                 TestReportDetail.is_deleted.is_(False)
             )
         )
-        return count_categories(list(result.scalars().all()))
+        return count_categories(list(result.scalars().all()), last_round)

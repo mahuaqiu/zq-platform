@@ -98,6 +98,12 @@ async def lifespan(app: FastAPI):
     html_path.mkdir(parents=True, exist_ok=True)
     # ========== 测试报告模块启动初始化结束 ==========
 
+    # ========== 测试报告汇总刷新队列（所有实例，上报触发重算） ==========
+    # 每个进程一个消费者；多进程部署时各进程各自消费自己的上报
+    from core.test_report.refresh_queue import summary_refresh_queue
+    summary_refresh_queue.start()
+    # ========== 测试报告汇总刷新队列结束 ==========
+
     # ========== 导出任务模块启动初始化（所有实例） ==========
     # 导出临时目录所有实例都可能写入（export/create 在任意 worker 均可服务）；
     # 周期清理已迁移为调度器内置 job（export_files_cleanup，仅领导权实例执行）
@@ -107,6 +113,8 @@ async def lifespan(app: FastAPI):
 
     yield
 
+    # 停止测试报告汇总刷新队列（还在等待的任务丢弃，由读时校验兜底）
+    await summary_refresh_queue.stop()
     # 关闭时停止调度器（未持租约的实例为空操作）
     await scheduler_service.shutdown()
     await stop_permission_cache_listener()

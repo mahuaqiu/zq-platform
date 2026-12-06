@@ -60,9 +60,6 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30  # Access Token过期时间（分钟）
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7  # Refresh Token过期时间（天）
 
-    # 测试报告配置
-    ANALYZE_TIMEOUT_MINUTES: int = 30  # 超时自动分析时间（分钟）
-
     # 测试报告外部访问地址
     TEST_REPORT_EXTERNAL_BASE_URL: str = "http://192.168.0.99:8000"
     # 任务聚合配置，JSON格式，如 {"windows_uisdk": ["windows_uisdk1", "windows_uisdk2"]}
@@ -84,6 +81,10 @@ class Settings(BaseSettings):
     TEST_REPORT_HTML_PATH: str = "/data/test_reports"  # HTML 文件存储路径
     TEST_REPORT_HTML_CLEANUP_DAYS: int = 15  # HTML 文件保留天数
     TEST_REPORT_DETAIL_CLEANUP_DAYS: int = 30  # 明细记录保留天数
+    TEST_REPORT_UPLOAD_LOG_CLEANUP_DAYS: int = 30  # 上传日志保留天数
+    TEST_REPORT_REFRESH_DEBOUNCE_SECONDS: float = 2  # 汇总刷新队列的静默期（秒）
+    TEST_REPORT_REFRESH_MAX_RETRIES: int = 5  # 汇总重算失败后的最大重试次数
+    TEST_REPORT_READ_REPAIR_THRESHOLD_SECONDS: float = 10  # 读时校验：汇总落后原始数据超过多少秒就同步重算
 
     # OAuth配置
     GRANT_ADMIN_TO_OAUTH_USER: bool = False  # 是否给OAuth用户授予管理员权限

@@ -36,8 +36,8 @@ class TestReportSummary(BaseModel):
     task_project_id = Column(String(21), nullable=False, unique=True, comment="任务项目ID")  # 原 task_id
     task_name = Column(String(100), nullable=False, index=True, comment="任务名称")
     task_base_name = Column(String(100), nullable=True, index=True, comment="任务基础名称")
-    total_cases = Column(Integer, nullable=False, comment="用例总数（从UploadLog统计）")
-    execute_total = Column(Integer, nullable=False, default=0, comment="执行总数")  # 新增
+    total_cases = Column(Integer, nullable=False, comment="用例总数（第1轮上传的HTML文件数）")
+    execute_total = Column(Integer, nullable=False, default=0, comment="执行总数（所有轮次上传的HTML文件数）")  # 新增
     fail_total = Column(Integer, nullable=False, default=0, comment="失败总数")
     pass_rate = Column(String(10), nullable=False, default="0%", comment="通过率")
     compare_change = Column(Integer, nullable=True, comment="同比变化")
@@ -51,10 +51,17 @@ class TestReportSummary(BaseModel):
     analysis_status = Column(String(20), nullable=True, default="pending", comment="分析状态")
     execute_time = Column(DateTime, nullable=True, index=True, comment="执行时间")
     last_report_time = Column(DateTime, nullable=True, index=True, comment="最后上报时间")
+    last_event_time = Column(DateTime, nullable=True, comment="最近一次重算时原始数据的最新时间，读时校验用")  # 新增
+    raw_purged_at = Column(DateTime, nullable=True, comment="原始记录被清理的时间，非空后汇总冻结不再重算")  # 新增
+
+    @property
+    def pass_total(self) -> int:
+        """成功总数 = 用例总数 − 最终失败（接口计算，不落库）"""
+        return self.total_cases - self.fail_total
 
 
 class TestReportUploadLog(BaseModel):
-    """测试报告上传日志表"""
+    """测试报告上传日志表（一行 = 一个 HTML 文件 = 一条用例的一次执行）"""
     __tablename__ = "test_report_upload_log"
 
     task_project_id = Column(String(21), nullable=False, index=True, comment="任务项目ID")
@@ -62,8 +69,9 @@ class TestReportUploadLog(BaseModel):
     testcase_block_id = Column(String(200), nullable=False, comment="用例块ID")
     file_name = Column(String(100), nullable=False, comment="文件名")
     file_url = Column(String(500), nullable=False, comment="文件访问URL")
-    upload_time = Column(DateTime, nullable=False, server_default=func.now(), comment="上传时间")
+    upload_time = Column(DateTime, nullable=False, server_default=func.now(), index=True, comment="上传时间")
+    task_name = Column(String(100), nullable=True, comment="任务名称（上报时可选携带）")  # 新增
 
     __table_args__ = (
-        Index('idx_task_round_block', 'task_project_id', 'round', 'testcase_block_id', unique=True),
+        Index('idx_task_round_block_file', 'task_project_id', 'round', 'testcase_block_id', 'file_name', unique=True),
     )
