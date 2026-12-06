@@ -79,7 +79,7 @@ class WorkerUpgradeQueueService:
 
     @staticmethod
     async def get_waiting_by_machine_id(db: AsyncSession, machine_id: str) -> Optional[WorkerUpgradeQueue]:
-        """获取机器的等待队列项"""
+        """获取机器的等待队列项（取最早入队的一条；旧数据可能同一机器有多条 waiting）"""
         result = await db.execute(
             select(WorkerUpgradeQueue).where(
                 and_(
@@ -87,9 +87,26 @@ class WorkerUpgradeQueueService:
                     WorkerUpgradeQueue.status == "waiting",
                     WorkerUpgradeQueue.is_deleted.is_(False)
                 )
-            )
+            ).order_by(WorkerUpgradeQueue.created_at.asc()).limit(1)
         )
         return result.scalar_one_or_none()
+
+    @staticmethod
+    async def get_waiting_machine_ids(db: AsyncSession, machine_ids: List[str]) -> set:
+        """返回已在队列中等待的机器 ID 集合"""
+        machine_ids = list(dict.fromkeys(machine_id for machine_id in machine_ids if machine_id))
+        if not machine_ids:
+            return set()
+        result = await db.execute(
+            select(WorkerUpgradeQueue.machine_id).where(
+                and_(
+                    WorkerUpgradeQueue.machine_id.in_(machine_ids),
+                    WorkerUpgradeQueue.status == "waiting",
+                    WorkerUpgradeQueue.is_deleted.is_(False)
+                )
+            )
+        )
+        return {row[0] for row in result.all()}
 
     @staticmethod
     async def add_to_queue(db: AsyncSession, machine_id: str, target_version: str, device_type: str, namespace: str) -> WorkerUpgradeQueue:
@@ -168,6 +185,57 @@ class WorkerUpgradeQueueService:
         return count
 
     @staticmethod
+    async def cleanup_failed(db: AsyncSession, days: int = 7) -> int:
+        """清理 failed 记录。
+
+        waiting 超时转 failed 时不写 completed_at，所以统一按入队时间 created_at 判断，
+        否则这批记录（最常见的失败来源）永远清不掉。
+        """
+        threshold = datetime.now() - timedelta(days=days)
+        result = await db.execute(
+            select(WorkerUpgradeQueue).where(
+                and_(
+                    WorkerUpgradeQueue.status == "failed",
+                    WorkerUpgradeQueue.created_at < threshold,
+                    WorkerUpgradeQueue.is_deleted.is_(False)
+                )
+            )
+        )
+        items = result.scalars().all()
+        count = 0
+        for item in items:
+            item.is_deleted = True
+            count += 1
+        await db.commit()
+        return count
+
+    @staticmethod
+    async def soft_delete_failed_for_machines(db: AsyncSession, machine_ids: List[str]) -> int:
+        """把指定机器已有的 failed 记录软删（不带 commit，由调用者统一 commit）。
+
+        机器已经升到目标版本，或者有了新的升级尝试（立即下发成功、重新入队）之后，
+        之前的失败记录已被取代，继续留在队列里只会让人误以为还没升级。
+        """
+        machine_ids = list(dict.fromkeys(machine_ids))
+        if not machine_ids:
+            return 0
+        result = await db.execute(
+            select(WorkerUpgradeQueue).where(
+                and_(
+                    WorkerUpgradeQueue.machine_id.in_(machine_ids),
+                    WorkerUpgradeQueue.status == "failed",
+                    WorkerUpgradeQueue.is_deleted.is_(False)
+                )
+            )
+        )
+        items = result.scalars().all()
+        count = 0
+        for item in items:
+            item.is_deleted = True
+            count += 1
+        return count
+
+    @staticmethod
     async def mark_timeout_waiting(db: AsyncSession, hours: int = 24) -> int:
         """标记超时的 waiting 为 failed"""
         threshold = datetime.now() - timedelta(hours=hours)
@@ -211,15 +279,19 @@ class WorkerUpgradeQueueService:
         return count
 
     @staticmethod
-    async def get_waiting_batch(db: AsyncSession, limit: int) -> List[WorkerUpgradeQueue]:
-        """批量获取 waiting 状态的队列项（FIFO，按入队时间排序）"""
+    async def get_waiting_batch(db: AsyncSession) -> List[WorkerUpgradeQueue]:
+        """获取全部 waiting 状态的队列项（FIFO，按入队时间排序）。
+
+        不在 SQL 里限制条数：队首可能是暂时不能下发的机器（使用中/离线），
+        按槽位数截断会让它们堵住后面可下发的机器；发到哪儿由调用方按槽位数决定。
+        """
         result = await db.execute(
             select(WorkerUpgradeQueue).where(
                 and_(
                     WorkerUpgradeQueue.status == "waiting",
                     WorkerUpgradeQueue.is_deleted.is_(False)
                 )
-            ).order_by(WorkerUpgradeQueue.created_at.asc()).limit(limit)
+            ).order_by(WorkerUpgradeQueue.created_at.asc())
         )
         return result.scalars().all()
 
@@ -292,13 +364,16 @@ class UpgradeConcurrencyService:
             return 0
 
         # 2. 从队列 FIFO 取出 waiting 状态的记录
-        queue_items = await WorkerUpgradeQueueService.get_waiting_batch(db, limit=available_slots)
+        queue_items = await WorkerUpgradeQueueService.get_waiting_batch(db)
         if not queue_items:
             return 0
 
-        # 3. 遍历下发升级
+        # 3. 按入队顺序遍历，发满可用槽位为止
         processed_count = 0
         for item in queue_items:
+            if processed_count >= available_slots:
+                break
+
             if item.device_type not in SUPPORTED_WORKER_UPGRADE_TYPES:
                 await WorkerUpgradeQueueService.mark_failed(db, item.id)
                 logger.warning(
@@ -318,9 +393,18 @@ class UpgradeConcurrencyService:
                 await WorkerUpgradeQueueService.mark_failed(db, item.id)
                 continue
 
-            # 状态检查：必须为 online 才能下发
+            # 状态检查：只有 online 才能下发，其余状态不能判失败——
+            # 使用中的机器入队就是为了等释放后延迟升级，离线的机器等上线后再处理；
+            # 升级中的机器已在升级，等待项视同完成，免得它升完又被下发一次
+            if machine.status == "upgrading":
+                await WorkerUpgradeQueueService.mark_completed_no_commit(db, item.id)
+                continue
             if machine.status != "online":
-                await WorkerUpgradeQueueService.mark_failed(db, item.id)
+                logger.info(
+                    "队列升级项暂缓，等待机器就绪: machine_id=%s, status=%s",
+                    item.machine_id,
+                    machine.status,
+                )
                 continue
 
             # 获取升级配置
@@ -427,6 +511,26 @@ class UpgradeService:
         # 分类处理：立即下发的机器 vs 入队等待的机器
         immediate_upgrades = []  # 立即下发的机器（数量 <= available_slots）
         upgrade_machine_map = {}  # machine_id -> (machine, config)
+        superseded_machine_ids = []  # 已升级或有新尝试的机器，其 failed 记录被取代
+
+        # 已在队列里的机器不重复入队：同一机器多条 waiting 会让释放机器时的延迟升级查询出错
+        queued_machine_ids = await WorkerUpgradeQueueService.get_waiting_machine_ids(
+            db, [machine.id for machine in machines]
+        )
+
+        def already_queued(machine: EnvMachine) -> bool:
+            """机器已在队列里等着：不重复入队，只记一条等待明细"""
+            if machine.id not in queued_machine_ids:
+                return False
+            superseded_machine_ids.append(machine.id)
+            response.waiting_count += 1
+            response.details.append(UpgradeDetail(
+                machine_id=machine.id,
+                ip=machine.ip,
+                status="waiting",
+                message="已在升级队列中等待"
+            ))
+            return True
 
         for machine in machines:
             config = config_map.get(machine.device_type)
@@ -442,6 +546,7 @@ class UpgradeService:
 
             # 版本比对（分段数值比较，避免 "10.0" < "9.0" 的字符串误判）
             if machine.version and compare_versions(machine.version, config.version) >= 0:
+                superseded_machine_ids.append(machine.id)
                 response.skipped_count += 1
                 response.details.append(UpgradeDetail(
                     machine_id=machine.id,
@@ -459,6 +564,8 @@ class UpgradeService:
                     upgrade_machine_map[machine.id] = (machine, config)
                 else:
                     # 入队等待
+                    if already_queued(machine):
+                        continue
                     queue_item = WorkerUpgradeQueue(
                         machine_id=machine.id,
                         target_version=config.version,
@@ -468,6 +575,7 @@ class UpgradeService:
                         created_at=datetime.now(),
                     )
                     db.add(queue_item)
+                    superseded_machine_ids.append(machine.id)
                     response.waiting_count += 1
                     response.details.append(UpgradeDetail(
                         machine_id=machine.id,
@@ -478,6 +586,8 @@ class UpgradeService:
 
             elif machine.status == "using":
                 # 使用中，入队等待
+                if already_queued(machine):
+                    continue
                 queue_item = WorkerUpgradeQueue(
                     machine_id=machine.id,
                     target_version=config.version,
@@ -487,6 +597,7 @@ class UpgradeService:
                     created_at=datetime.now(),
                 )
                 db.add(queue_item)
+                superseded_machine_ids.append(machine.id)
                 response.waiting_count += 1
                 response.details.append(UpgradeDetail(
                     machine_id=machine.id,
@@ -516,6 +627,7 @@ class UpgradeService:
                     await MachineStateService.transition(
                         db, machine, "upgrading", source="batch_upgrade"
                     )
+                    superseded_machine_ids.append(machine_id)
                     response.upgraded_count += 1
                     response.details.append(UpgradeDetail(
                         machine_id=machine.id,
@@ -535,6 +647,8 @@ class UpgradeService:
                 logger.error(f"升级任务异常: {e}")
                 response.failed_count += 1
 
+        # 已升级 / 立即下发成功 / 重新入队 的机器，之前的 failed 记录已被取代
+        await WorkerUpgradeQueueService.soft_delete_failed_for_machines(db, superseded_machine_ids)
         await db.commit()
         return response
 

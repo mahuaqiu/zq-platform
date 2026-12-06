@@ -32,6 +32,7 @@ import {
 } from '#/api/core/env-machine-upgrade';
 
 import { useNamespaceStore } from './store';
+import { countWaiting } from './upgrade-queue';
 
 defineOptions({ name: 'EnvMachineUpgradePage' });
 
@@ -68,6 +69,9 @@ const queueData = ref<{ items: UpgradeQueueItem[]; total: number }>({
   total: 0,
 });
 const queueLoading = ref(false);
+
+// 队列角标只数等待中的机器：列表里混着已完成/失败的记录，不能直接用 total
+const waitingQueueCount = computed(() => countWaiting(queueData.value.items));
 
 // 确认弹窗
 const confirmDialogVisible = ref(false);
@@ -611,7 +615,7 @@ onMounted(async () => {
       <div class="queue-card">
         <div class="card-header card-header-flex">
           <span class="card-title">📋 升级队列</span>
-          <span class="queue-badge">等待: {{ queueData.total }}台</span>
+          <span class="queue-badge">等待: {{ waitingQueueCount }}台</span>
         </div>
         <div class="card-body">
           <div class="table-wrapper">

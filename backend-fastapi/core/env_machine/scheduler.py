@@ -341,7 +341,7 @@ async def cleanup_upgrade_queue(job_code: str = None, **kwargs) -> dict:
     升级队列清理任务
 
     清理工作：
-    1. 清理 7 天前的 completed 记录
+    1. 清理 7 天前的 completed / failed 记录
     2. 标记超时 24 小时的 waiting 为 failed
 
     Args:
@@ -372,9 +372,15 @@ async def cleanup_upgrade_queue(job_code: str = None, **kwargs) -> dict:
         if timeout_count > 0:
             logger.warning(f"已标记 {timeout_count} 条超时等待的升级记录为失败")
 
-        logger.info(f"队列清理完成，清理 {completed_count} 条完成记录，标记 {processing_timeout_count} 条 processing 超时记录，标记 {timeout_count} 条 waiting 超时记录")
+        # 清理 7 天前的 failed 记录（与 completed 同保留期，避免失败记录一直堆在队列里）
+        failed_count = await WorkerUpgradeQueueService.cleanup_failed(db, days=7)
+        if failed_count > 0:
+            logger.info(f"已清理 {failed_count} 条失败的升级记录")
+
+        logger.info(f"队列清理完成，清理 {completed_count} 条完成记录、{failed_count} 条失败记录，标记 {processing_timeout_count} 条 processing 超时记录，标记 {timeout_count} 条 waiting 超时记录")
         return {
             "completed_cleaned": completed_count,
+            "failed_cleaned": failed_count,
             "processing_timeout_marked": processing_timeout_count,
             "waiting_timeout_marked": timeout_count,
         }
