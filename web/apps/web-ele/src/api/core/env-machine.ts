@@ -21,7 +21,10 @@ export interface EnvMachine {
   host_upgrading?: boolean;
   note?: string;
   extra_message?: Record<string, any>;
+  /** Worker 软件版本 */
   version?: string;
+  /** 设备系统版本（Worker 启动时查询一次后上报） */
+  device_version?: string;
   sync_time?: string;
   last_keepusing_time?: string;
   sort: number;

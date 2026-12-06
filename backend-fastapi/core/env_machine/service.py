@@ -1056,6 +1056,23 @@ def _get_registration_identities(
     return identities
 
 
+def _get_reported_device_version(
+    device_versions: Optional[Dict[str, Any]],
+    device_type: str,
+    device_sn: Optional[str] = None,
+) -> Optional[str]:
+    """提取 Worker 上报的设备系统版本号，未上报或格式不符时返回 None。
+
+    宿主机平台的值为版本字符串；带 SN 设备的值为 {设备SN: 版本号}。
+    """
+    if not isinstance(device_versions, dict):
+        return None
+    value = device_versions.get(device_type)
+    if device_sn is not None:
+        value = value.get(device_sn) if isinstance(value, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
 async def _get_registration_lock_matches(
     db: AsyncSession,
     ip: str,
@@ -1226,6 +1243,9 @@ async def _register_env_machine(
                     existing_machine.port = data.port
                     if data.version:
                         existing_machine.version = data.version
+                    device_version = _get_reported_device_version(data.device_versions, device_type)
+                    if device_version:
+                        existing_machine.device_version = device_version
                     if data.config_version:
                         existing_machine.config_version = data.config_version
                     if data.scripts:
@@ -1264,6 +1284,7 @@ async def _register_env_machine(
                         available=False,
                         sync_time=now,
                         version=data.version,
+                        device_version=_get_reported_device_version(data.device_versions, device_type),
                         config_version=data.config_version,
                         scripts=data.scripts,
                     )
@@ -1306,6 +1327,11 @@ async def _register_env_machine(
                         existing_machine.port = data.port
                         if data.version:
                             existing_machine.version = data.version
+                        device_version = _get_reported_device_version(
+                            data.device_versions, device_type, device_sn
+                        )
+                        if device_version:
+                            existing_machine.device_version = device_version
                         if data.config_version:
                             existing_machine.config_version = data.config_version
                         if data.scripts:
@@ -1354,6 +1380,9 @@ async def _register_env_machine(
                             available=False,
                             sync_time=now,
                             version=data.version,
+                            device_version=_get_reported_device_version(
+                                data.device_versions, device_type, device_sn
+                            ),
                             config_version=data.config_version,
                             scripts=data.scripts,
                         )

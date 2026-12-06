@@ -79,7 +79,6 @@ const searchForm = ref({
   namespace: '', // 默认全部
   device_type: '',
   ip: '',
-  asset_number: '',
   mark: '',
   available: undefined as boolean | undefined,
   note: '',
@@ -93,7 +92,6 @@ const editId = ref('');
 
 // 表单数据
 const formData = ref({
-  asset_number: '',
   ip: '',
   device_sn: '',
   note: '',
@@ -183,7 +181,6 @@ async function loadData() {
       namespace: searchForm.value.namespace || undefined, // 空则不传
       device_type: searchForm.value.device_type || undefined,
       ip: searchForm.value.ip || undefined,
-      asset_number: searchForm.value.asset_number || undefined,
       mark: searchForm.value.mark || undefined,
       available: searchForm.value.available,
       note: searchForm.value.note || undefined,
@@ -221,7 +218,6 @@ function handleReset() {
     namespace: '',
     device_type: '',
     ip: '',
-    asset_number: '',
     mark: '',
     available: undefined,
     note: '',
@@ -247,7 +243,6 @@ function handleEdit(row: EnvMachine) {
   isEdit.value = true;
   editId.value = row.id;
   formData.value = {
-    asset_number: row.asset_number || '',
     ip: row.ip || '',
     device_sn: row.device_sn || '',
     note: row.note || '',
@@ -264,7 +259,7 @@ function handleEdit(row: EnvMachine) {
 
 // 删除
 function handleDelete(row: EnvMachine) {
-  const displayName = row.asset_number || row.ip || row.id;
+  const displayName = row.ip || row.id;
   ElMessageBox.confirm(`确定要删除设备 "${displayName}" 吗？`, '删除确认', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
@@ -646,7 +641,6 @@ async function handleSubmit() {
     dialogLoading.value = true;
     try {
       const updateData: EnvMachineUpdateParams = {
-        asset_number: formData.value.asset_number,
         ip: formData.value.ip,
         device_sn: formData.value.device_sn,
         mark: formData.value.mark,
@@ -705,7 +699,6 @@ async function handleSubmit() {
   dialogLoading.value = true;
   try {
     const updateData: EnvMachineUpdateParams = {
-      asset_number: formData.value.asset_number,
       ip: formData.value.ip,
       device_sn: formData.value.device_sn,
       mark: formData.value.mark,
@@ -779,15 +772,6 @@ onMounted(async () => {
               placeholder="搜索IP地址"
               clearable
               style="width: 180px"
-            />
-          </div>
-          <div class="env-search-item">
-            <label class="env-search-label">资产编号</label>
-            <ElInput
-              v-model="searchForm.asset_number"
-              placeholder="搜索资产编号"
-              clearable
-              style="width: 150px"
             />
           </div>
           <div class="env-search-item">
@@ -889,7 +873,16 @@ onMounted(async () => {
               {{ row.device_sn || '-' }}
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="asset_number" label="资产编号" min-width="110" />
+          <ElTableColumn
+            prop="device_version"
+            label="版本号"
+            min-width="130"
+            show-overflow-tooltip
+          >
+            <template #default="{ row }">
+              {{ row.device_version || '-' }}
+            </template>
+          </ElTableColumn>
           <ElTableColumn
             prop="mark"
             label="标签"
@@ -1032,13 +1025,6 @@ onMounted(async () => {
       :close-on-click-modal="false"
     >
       <ElForm label-width="80px">
-        <ElFormItem label="资产编号">
-          <ElInput
-            v-model="formData.asset_number"
-            placeholder="请输入资产编号"
-          />
-        </ElFormItem>
-
         <ElFormItem label="IP地址">
           <ElInput v-model="formData.ip" placeholder="请输入IP地址" />
         </ElFormItem>

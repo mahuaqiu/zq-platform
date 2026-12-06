@@ -30,7 +30,8 @@ class EnvMachine(BaseModel):
     - note: 备注
     - sync_time: 同步时间
     - extra_message: 扩展信息，按标签存储
-    - version: 机器版本
+    - version: 机器版本（Worker 软件版本）
+    - device_version: 设备系统版本，Worker 启动时查询一次后随注册上报
     - last_keepusing_time: 最后保持使用时间
     """
     __tablename__ = "env_machine"
@@ -76,6 +77,9 @@ class EnvMachine(BaseModel):
 
     # 机器版本
     version = Column(String(32), nullable=True, comment="机器版本")
+
+    # 设备系统版本（如 Windows 10.0.26100.9711、鸿蒙 HAD-W24 7.0.0.111）
+    device_version = Column(String(64), nullable=True, comment="设备系统版本")
 
     # 配置版本
     config_version = Column(String(20), nullable=True, comment="配置版本")

@@ -21,6 +21,10 @@ class EnvRegisterRequest(BaseModel):
     version: Optional[str] = Field(None, description="机器版本")
     config_version: Optional[str] = Field(None, description="配置版本")
     devices: Dict[str, List[Any]] = Field(..., description="设备列表，key为device_type，value为device_sn列表（字符串或{\"udid\":\"...\"}对象）")
+    device_versions: Optional[Dict[str, Any]] = Field(
+        None,
+        description="设备系统版本号：宿主机平台(windows/web/mac)为版本字符串，移动/鸿蒙平台为{设备SN: 版本号}"
+    )
     scripts: Optional[Dict[str, str]] = Field(
         None,
         description="脚本版本字典，key为脚本名，value为版本号"
@@ -112,6 +116,7 @@ class EnvMachineResponse(BaseModel):
     sync_time: Optional[datetime] = Field(None, description="同步时间")
     extra_message: Optional[Dict[str, Any]] = Field(None, description="扩展信息")
     version: Optional[str] = Field(None, description="机器版本")
+    device_version: Optional[str] = Field(None, description="设备系统版本")
     config_version: Optional[str] = Field(None, description="配置版本")
     config_status: Optional[str] = Field(None, description="配置状态")
     scripts: Optional[Dict[str, str]] = Field(None, description="脚本版本字典")
