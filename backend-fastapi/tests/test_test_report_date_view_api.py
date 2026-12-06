@@ -96,6 +96,12 @@ def test_get_daily_stats_flat_mode(monkeypatch):
             return _FakeResult()
 
     monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", "")
+
+    async def skip_db_repair(*_args, **_kwargs):
+        return []
+
+    monkeypatch.setattr(report_service, "ensure_missing_summaries", skip_db_repair)
+    monkeypatch.setattr(report_service, "ensure_fresh", skip_db_repair)
     stats = asyncio.run(
         report_service.TestReportSummaryService.get_daily_stats(
             _FakeDB(), days=3, today=datetime(2026, 3, 29).date()

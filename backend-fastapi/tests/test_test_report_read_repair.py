@@ -168,8 +168,8 @@ class TestListReadRepair:
         assert items[0].total_cases == 2  # 当页的行已重算
         assert report_lock == ["t2"]  # 不在当页的 t1 没动
 
-    async def test_daily_stats_does_not_repair(self, report_db, report_lock, monkeypatch):
-        """日期状态点接口不做读时校验，依赖队列"""
+    async def test_daily_stats_repairs_stale_rows(self, report_db, report_lock, monkeypatch):
+        """日期状态点接口在计算前修复队列尚未刷新的汇总"""
         monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", "")
         add_upload(report_db, "t1", 1, "a.html", upload_time=T0)
         add_summary(report_db, "t1", last_event_time=None, total_cases=0, fail_total=0, execute_time=T0)
@@ -179,8 +179,8 @@ class TestListReadRepair:
             report_db, days=3, today=date(2026, 12, 6)
         )
 
-        assert report_lock == []
-        assert stats[-1]["totalCases"] == 0  # 仍是旧值
+        assert report_lock == ["t1"]
+        assert stats[-1]["totalCases"] == 1
 
 
 class TestAggregatedReadRepair:

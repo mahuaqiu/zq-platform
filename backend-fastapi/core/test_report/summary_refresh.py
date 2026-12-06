@@ -179,6 +179,111 @@ async def refresh_summary(db: AsyncSession, task_id: str) -> str:
     return "created"
 
 
+async def find_missing_task_ids(
+    db: AsyncSession,
+    task_ids: Optional[List[str]] = None,
+) -> List[str]:
+    """找出有原始数据但尚无汇总行的任务 ID。
+
+    task_ids 为 None 时扫描所有原始任务；传入列表时只检查指定任务。
+    已软删除的汇总行也视为存在，避免读路径复活用户删除的报告。
+    """
+    if task_ids is not None and not task_ids:
+        return []
+
+    upload_first_times = (
+        select(
+            TestReportUploadLog.task_project_id.label("task_project_id"),
+            func.min(TestReportUploadLog.upload_time).label("first_event_time"),
+        )
+        .where(TestReportUploadLog.is_deleted.is_(False))
+        .group_by(TestReportUploadLog.task_project_id)
+        .subquery("upload_first_times")
+    )
+    detail_first_times = (
+        select(
+            TestReportDetail.task_project_id.label("task_project_id"),
+            func.min(
+                func.coalesce(
+                    TestReportDetail.fail_time,
+                    TestReportDetail.sys_create_datetime,
+                )
+            ).label("first_event_time"),
+        )
+        .where(TestReportDetail.is_deleted.is_(False))
+        .group_by(TestReportDetail.task_project_id)
+        .subquery("detail_first_times")
+    )
+    raw_task_ids = (
+        select(TestReportUploadLog.task_project_id.label("task_project_id"))
+        .where(TestReportUploadLog.is_deleted.is_(False))
+        .union(
+            select(TestReportDetail.task_project_id.label("task_project_id"))
+            .where(TestReportDetail.is_deleted.is_(False))
+        )
+        .subquery("raw_task_ids")
+    )
+
+    query = (
+        select(raw_task_ids.c.task_project_id)
+        .outerjoin(
+            TestReportSummary,
+            TestReportSummary.task_project_id == raw_task_ids.c.task_project_id,
+        )
+        .outerjoin(
+            upload_first_times,
+            upload_first_times.c.task_project_id == raw_task_ids.c.task_project_id,
+        )
+        .outerjoin(
+            detail_first_times,
+            detail_first_times.c.task_project_id == raw_task_ids.c.task_project_id,
+        )
+        .where(TestReportSummary.id.is_(None))
+        .order_by(
+            func.coalesce(
+                upload_first_times.c.first_event_time,
+                detail_first_times.c.first_event_time,
+            ),
+            raw_task_ids.c.task_project_id,
+        )
+    )
+    if task_ids is not None:
+        query = query.where(raw_task_ids.c.task_project_id.in_(task_ids))
+
+    result = await db.execute(query)
+    return [str(task_id) for task_id in result.scalars().all()]
+
+
+async def ensure_missing_summaries(
+    db: AsyncSession,
+    task_ids: Optional[List[str]] = None,
+) -> List[str]:
+    """读时补建有原始数据但没有汇总行的报告，返回成功补齐的任务 ID。"""
+    missing_ids = await find_missing_task_ids(db, task_ids)
+    created = []
+    rolled_back = False
+
+    for task_id in missing_ids:
+        try:
+            status = await refresh_summary(db, task_id)
+        except Exception as e:
+            await db.rollback()
+            rolled_back = True
+            logger.error(
+                f"读时补建汇总失败: task_project_id={task_id}, error={e}",
+                exc_info=True,
+            )
+            continue
+        if status in ("created", "updated"):
+            created.append(task_id)
+        else:
+            rolled_back = True
+
+    if rolled_back:
+        await reload_expired(db)
+    return created
+
+
 async def get_raw_latest_times(db: AsyncSession, task_ids) -> dict:
     """每个任务原始数据（未删除的上传日志 + 失败明细）的最新时间；没有原始数据的不在结果里"""
     task_ids = list(task_ids)

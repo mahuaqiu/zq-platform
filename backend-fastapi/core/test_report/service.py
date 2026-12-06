@@ -13,7 +13,7 @@ from app.base_service import BaseService
 from app.config import settings
 from core.test_report.model import TestReportDetail, TestReportSummary, TestReportUploadLog
 from core.test_report.schema import FailReportCreate
-from core.test_report.summary_refresh import ensure_fresh
+from core.test_report.summary_refresh import ensure_fresh, ensure_missing_summaries
 from core.test_report.utils import (
     calculate_pass_rate,
     business_day_range,
@@ -103,6 +103,9 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         business_date: Optional[str] = None,
     ) -> Tuple[TypingList[TestReportSummary], int, Optional[dict]]:
         """获取列表（支持任务名称筛选；business_date 时按业务日窗口过滤并返回摘要）"""
+        # 队列是进程内存态；先补建漏掉队列任务的汇总，避免首次上报在列表中永久不可见。
+        await ensure_missing_summaries(db)
+
         query = select(TestReportSummary).where(
             TestReportSummary.is_deleted.is_(False)
         )
@@ -117,6 +120,17 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
                 TestReportSummary.execute_time >= start,
                 TestReportSummary.execute_time < end,
             )
+
+            # 日报卡片包含当前业务日和前一业务日，聚合前先修复两个窗口内的所有汇总，
+            # 不能只依赖后面的分页明细修复。
+            daily_rows_result = await db.execute(
+                select(TestReportSummary).where(
+                    TestReportSummary.is_deleted.is_(False),
+                    TestReportSummary.execute_time >= start - timedelta(days=1),
+                    TestReportSummary.execute_time < end,
+                )
+            )
+            await ensure_fresh(db, list(daily_rows_result.scalars().all()))
 
             # 当日摘要：全窗口聚合（不随分页）
             summary_result = await db.execute(
@@ -174,6 +188,7 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
     @classmethod
     async def get_by_task_id(cls, db: AsyncSession, task_id: str) -> Optional[TestReportSummary]:
         """根据 task_id 获取汇总"""
+        await ensure_missing_summaries(db, [task_id])
         result = await db.execute(
             select(TestReportSummary).where(
                 TestReportSummary.task_project_id == task_id,
@@ -193,22 +208,43 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         aggregation_map = settings.task_aggregation_map
         today = today or datetime.now().date()
 
+        # 补建丢失的首次刷新，并只修复状态点所覆盖的业务日窗口。
+        first_day = today - timedelta(days=days - 1)
+        window_start, _ = business_day_range(first_day.strftime("%Y-%m-%d"))
+        _, window_end = business_day_range(today.strftime("%Y-%m-%d"))
+
         if not aggregation_map:
+            await ensure_missing_summaries(db)
             result = await db.execute(
-                select(TestReportSummary).where(TestReportSummary.is_deleted.is_(False))
+                select(TestReportSummary).where(
+                    TestReportSummary.is_deleted.is_(False),
+                    TestReportSummary.execute_time >= window_start,
+                    TestReportSummary.execute_time < window_end,
+                )
             )
             rows = list(result.scalars().all())
+            await ensure_fresh(db, rows)
             return compute_daily_stats(rows, days, today)
+
+        configured_task_ids = list(dict.fromkeys(
+            task_id
+            for sub_task_ids in aggregation_map.values()
+            for task_id in sub_task_ids
+        ))
+        await ensure_missing_summaries(db, configured_task_ids)
 
         groups = {}
         for _name, sub_task_ids in aggregation_map.items():
             result = await db.execute(
                 select(TestReportSummary).where(
                     TestReportSummary.task_project_id.in_(sub_task_ids),
-                    TestReportSummary.is_deleted.is_(False)
+                    TestReportSummary.is_deleted.is_(False),
+                    TestReportSummary.execute_time >= window_start,
+                    TestReportSummary.execute_time < window_end,
                 )
             )
             groups[_name] = list(result.scalars().all())
+            await ensure_fresh(db, groups[_name])
         all_rows = [r for rows in groups.values() for r in rows]
         return compute_daily_stats(all_rows, days, today, groups=groups)
 
@@ -230,6 +266,14 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             )
             return items, total, daily_summary
 
+        selected_task_ids = list(dict.fromkeys(
+            task_id
+            for aggregated_name, sub_task_ids in aggregation_map.items()
+            if not task_name or task_name.lower() in aggregated_name.lower()
+            for task_id in sub_task_ids
+        ))
+        await ensure_missing_summaries(db, selected_task_ids)
+
         daily_summary = None
         aggregated_items = []
         stats_rows = []  # 供日报摘要使用的扁平行
@@ -248,11 +292,16 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             shown = summaries
             if business_date:
                 start, end = business_day_range(business_date)
+                daily_rows = filter_rows_in_window(
+                    summaries, start - timedelta(days=1), end
+                )
+                await ensure_fresh(db, daily_rows)
                 shown = filter_rows_in_window(summaries, start, end)
                 if not shown:
                     continue  # 组内当晚无执行 → 该组当日不出现（spec §5.2）
-            # 读时校验：只看参与展示的子任务行（按业务日查询时即窗口内的）
-            await ensure_fresh(db, shown)
+            else:
+                # 非日报视图会汇总整个组，先修复组内全部明细。
+                await ensure_fresh(db, shown)
             aggregated_items.append(AggregatedReportSummary(aggregated_name, shown))
 
         if business_date:
@@ -272,6 +321,7 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
         """获取聚合后的报告汇总"""
         aggregation_map = settings.task_aggregation_map
         if name in aggregation_map:
+            await ensure_missing_summaries(db, aggregation_map[name])
             result = await db.execute(
                 select(TestReportSummary).where(
                     TestReportSummary.task_project_id.in_(aggregation_map[name]),
