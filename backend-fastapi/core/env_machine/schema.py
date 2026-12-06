@@ -40,6 +40,7 @@ class EnvMachineListRequest(BaseModel):
     mark: Optional[str] = Field(None, description="标签（模糊查询）")
     available: Optional[bool] = Field(None, description="是否启用")
     note: Optional[str] = Field(None, description="备注（模糊查询）")
+    extra_message: Optional[str] = Field(None, description="扩展信息（模糊查询，可搜索手机号、用户名等值）")
     page: int = Field(default=1, ge=1, description="页码")
     page_size: int = Field(default=20, ge=1, le=100, description="每页数量")
 

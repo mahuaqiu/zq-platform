@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import openpyxl
 from openpyxl.styles import Font, Alignment
 from pydantic import BaseModel
-from sqlalchemy import case, select, or_
+from sqlalchemy import Text, case, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from datetime import datetime
@@ -386,6 +386,7 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         mark: Optional[str] = None,
         available: Optional[bool] = None,
         note: Optional[str] = None,
+        extra_message: Optional[str] = None,
         page: int = 1,
         page_size: int = 20
     ) -> Tuple[List[EnvMachine], int]:
@@ -400,6 +401,7 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         :param mark: 标签（模糊查询）
         :param available: 是否启用
         :param note: 备注（模糊查询）
+        :param extra_message: 扩展信息（模糊查询，可搜索手机号、用户名等值）
         :param page: 页码
         :param page_size: 每页数量
         :return: (机器列表, 总数)
@@ -436,6 +438,14 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         if note:
             escaped_note = note.replace("%", r"\%").replace("_", r"\_")
             filters.append(EnvMachine.note.ilike(f"%{escaped_note}%"))
+
+        if extra_message:
+            escaped_extra_message = extra_message.replace("%", r"\%").replace("_", r"\_")
+            filters.append(
+                cast(EnvMachine.extra_message, Text).ilike(
+                    f"%{escaped_extra_message}%", escape="\\"
+                )
+            )
 
         return await cls.get_list(
             db, page=page, page_size=page_size, filters=filters, order_by=MACHINE_LIST_ORDER_BY

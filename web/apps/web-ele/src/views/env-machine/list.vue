@@ -80,6 +80,7 @@ const searchForm = ref({
   device_type: '',
   ip: '',
   mark: '',
+  extra_message: '',
   available: undefined as boolean | undefined,
   note: '',
 });
@@ -182,6 +183,7 @@ async function loadData() {
       device_type: searchForm.value.device_type || undefined,
       ip: searchForm.value.ip || undefined,
       mark: searchForm.value.mark || undefined,
+      extra_message: searchForm.value.extra_message || undefined,
       available: searchForm.value.available,
       note: searchForm.value.note || undefined,
       page: currentPage.value,
@@ -219,6 +221,7 @@ function handleReset() {
     device_type: '',
     ip: '',
     mark: '',
+    extra_message: '',
     available: undefined,
     note: '',
   };
@@ -784,6 +787,15 @@ onMounted(async () => {
             />
           </div>
           <div class="env-search-item">
+            <label class="env-search-label">扩展信息</label>
+            <ElInput
+              v-model="searchForm.extra_message"
+              placeholder="搜索手机号/用户名"
+              clearable
+              style="width: 180px"
+            />
+          </div>
+          <div class="env-search-item">
             <label class="env-search-label">是否启用</label>
             <ElSelect
               v-model="searchForm.available"
@@ -930,7 +942,7 @@ onMounted(async () => {
           <ElTableColumn
             prop="note"
             label="备注"
-            min-width="100"
+            min-width="80"
             show-overflow-tooltip
           >
             <template #default="{ row }">

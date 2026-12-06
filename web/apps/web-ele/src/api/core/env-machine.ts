@@ -46,6 +46,7 @@ export interface EnvMachineQueryParams {
   available?: boolean;
   status?: string;
   note?: string;
+  extra_message?: string;
   page: number;
   page_size: number;
 }

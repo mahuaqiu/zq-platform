@@ -303,6 +303,7 @@ async def list_env_machines(
     mark: Optional[str] = None,
     available: Optional[bool] = None,
     note: Optional[str] = None,
+    extra_message: Optional[str] = None,
     page: int = 1,
     page_size: int = 20,
     db: AsyncSession = Depends(get_db)
@@ -323,6 +324,7 @@ async def list_env_machines(
         mark=mark,
         available=available,
         note=note,
+        extra_message=extra_message,
         page=page,
         page_size=page_size,
     )
