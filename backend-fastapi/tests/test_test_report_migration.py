@@ -88,13 +88,20 @@ def test_downgrade_restores_previous_structure():
     ]
 
 
-def test_migration_follows_current_head_and_leaves_single_head(monkeypatch):
+def test_migration_follows_previous_head_and_merges_into_single_head(monkeypatch):
+    """
+    测试报告迁移接在 b2d4e6f8a0c1 之后，与场景回放的迁移链（20261115_scnatom）由合并迁移
+    d7a8e9f0b1c2 收成唯一的头：两条链分叉后合并，库可能停在任一条上，单头才能 upgrade head
+    """
     monkeypatch.chdir(BACKEND_DIR)
     script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
     migration = load_migration()
 
     assert migration.down_revision == "b2d4e6f8a0c1"
-    assert script.get_heads() == [migration.revision]
+    assert script.get_heads() == ["d7a8e9f0b1c2"]
+    assert set(script.get_revision("d7a8e9f0b1c2").down_revision) == {
+        migration.revision, "20261115_scnatom",
+    }
 
 
 def test_models_match_the_migrated_structure():
