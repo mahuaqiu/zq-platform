@@ -23,6 +23,7 @@ from core.config_template.api import IP_TEMPLATE_ROUTER
 from core.config_template.api import TASK_ROUTER
 from core.config_center.api import router as config_center_router
 from core.performance_monitor.api import router as performance_monitor_router
+from core.scenario.api import router as scenario_router
 
 router = APIRouter()
 
@@ -45,3 +46,4 @@ router.include_router(IP_TEMPLATE_ROUTER)
 router.include_router(TASK_ROUTER)
 router.include_router(config_center_router)
 router.include_router(performance_monitor_router)
+router.include_router(scenario_router)
