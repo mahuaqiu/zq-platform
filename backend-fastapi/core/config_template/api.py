@@ -30,7 +30,10 @@ from core.config_template.schema import (
     CommandTaskResponse,
     CommandTaskDetailResponse,
 )
-from core.config_template.deploy_service import CommandDeployService
+from core.config_template.deploy_service import (
+    CommandDeployService,
+    resolve_deploy_machine_ids,
+)
 from core.config_template.service import ConfigTemplateService
 from core.config_template.model import ConfigTemplate
 from core.config_template.machine_selection_template_service import MachineSelectionTemplateService
@@ -148,17 +151,20 @@ async def deploy_config(
         if not template:
             raise HTTPException(status_code=404, detail="模板不存在")
 
+        # machine_ids 与 machine_ips（二选一或混用）统一解析为机器 ID
+        machine_ids = await resolve_deploy_machine_ids(db, data)
+
         # 如果是 command 类型，使用异步执行
         if template.type == "command":
             return await CommandDeployService.execute_command_deploy(
-                db, template, data.machine_ids, data.command, data.timeout
+                db, template, machine_ids, data.command, data.timeout
             )
 
-        # config/script 类型使用原有逻��
+        # config/script 类型使用原有逻辑
         response = await ConfigTemplateService.deploy_config(
             db,
             template_id=data.template_id,
-            machine_ids=data.machine_ids,
+            machine_ids=machine_ids,
         )
         logger.info(
             f"��置下发完成: template_id={data.template_id}, "
@@ -168,6 +174,9 @@ async def deploy_config(
     except ValueError as e:
         logger.warning(f"配置下发失败: {e}")
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        # 下发服务主动抛出的 4xx（如"没有可执行的机器"）原样返回，不能被下面的兜底改成 500
+        raise
     except Exception as e:
         logger.error(f"配置下发异常: {e}")
         raise HTTPException(status_code=500, detail="内部服务器错误")

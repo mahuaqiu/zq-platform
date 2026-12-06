@@ -46,10 +46,13 @@ export interface ConfigPreviewResponse {
 
 /**
  * 下发请求参数
+ *
+ * machine_ids 与 machine_ips 至少提供一个，可混用；页面下发传 ID，复制出的脚本传 IP。
  */
 export interface DeployRequest {
   template_id: string;
-  machine_ids: string[];
+  machine_ids?: string[];
+  machine_ips?: string[];
   command?: string;
   /** 命令超时时间(秒)，覆盖模板设置，默认用模板的 command_timeout */
   timeout?: number;
