@@ -88,7 +88,6 @@ testcase 仓库当前用 `testcase-create` skill 从手工文本用例生成 pyt
 - 验证（选即转验证点）：ocr_wait / ocr_assert / image_assert / ocr_exist
 - 应用/系统：start_app / stop_app / cmd_exec / navigate / wait
 - 手动截图（快照节点）
-- 手动备注（note 节点，操作前画面为附图）
 
 ## 4. 数据模型（新增 `core/scenario/` 模块，四件套：model/schema/service/api）
 
@@ -175,11 +174,11 @@ GET    /api/core/scenario/{id}/export            -- 导出 zip(md + screenshots/
 GET    /api/core/scenario/{id}/ocr/{shot_id}     -- 某截图的 OCR 热区(懒加载调 OCR 服务)
 ```
 
-OCR：编辑器打开步骤时按需调 `/ocr/{shot_id}`；平台**直调** OCR 服务 `POST /ocr/get_ocr_infos`（请求体 `{image, lang:"ch", ...}`，协议对齐 autotest `common/ocr_client.py`；不经设备 worker 转发——编辑期设备可能已释放），结果规范化为 `[{text, bbox, center}]` 缓存进 `scenario_screenshot.ocr_result`；`OCR_SERVICE_URL` 未配置或调用失败一律降级返回 `{items: []}`。
+OCR：编辑器打开步骤时按需调 `/ocr/{shot_id}`；平台经 worker 转发 OCR 服务 `POST /ocr/get_ocr_infos`，结果缓存进 `scenario_screenshot.ocr_result`。
 
 ## 6. 导出物契约（唯一格式：Markdown + 截图包）
 
-导出 = zip：`{场景名}.md` + `screenshots/step{seq}.jpg`（截图为 JPEG 字节，统一 `.jpg` 扩展名）。**已禁用步骤不导出**（头部注明条数）。
+导出 = zip：`{场景名}.md` + `screenshots/stepNN.png`。**已禁用步骤不导出**（头部注明条数）。
 
 固定模板（SKILL 解析约定，字段行不可变）：
 
@@ -196,9 +195,8 @@ OCR：编辑器打开步骤时按需调 `/ocr/{shot_id}`；平台**直调** OCR 
 - 目标文字: {target}            # ocr_click/ocr_input/ocr_wait/ocr_assert
 - 输入内容: {value}             # input 类
 - 命令: {value}                 # cmd_exec（@tools/ 占位符保留）
-- 匹配: {match_mode} · 超时 {timeout}ms   # 仅 action_params 含 match_mode 时渲染
-- 备注: {params.text}           # note（备注）类型步骤的内容行；普通步骤的 note 字段同用此行标签
-- 截图: screenshots/step{seq}.jpg
+- 匹配: {match_mode} · 超时 {timeout}ms
+- 截图: screenshots/step{seq}.png
 - 验证点: {sub}「{target}」{timeout}s   # 可多行
 - 备注: {note}
 ```

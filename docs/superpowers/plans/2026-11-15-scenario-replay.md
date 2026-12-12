@@ -163,7 +163,7 @@ def upgrade():
         sa.Column("recording_session_id", sa.String(50), nullable=True),
         sa.Column("recording_started_at", sa.DateTime(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -183,10 +183,10 @@ def upgrade():
         sa.Column("action_params", sa.JSON(), nullable=False),
         sa.Column("screenshot_id", sa.String(50), nullable=True),
         sa.Column("extra_shots", sa.JSON(), nullable=True),
-        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("true")),
+        sa.Column("enabled", sa.Boolean(), nullable=False, server_default=sa.text("1")),
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -203,7 +203,7 @@ def upgrade():
         sa.Column("height", sa.Integer(), nullable=True),
         sa.Column("ocr_result", sa.JSON(), nullable=True),
         sa.Column("sort", sa.Integer(), server_default="0"),
-        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("false")),
+        sa.Column("is_deleted", sa.Boolean(), server_default=sa.text("0")),
         sa.Column("sys_create_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_update_datetime", sa.DateTime(), server_default=sa.func.now()),
         sa.Column("sys_creator_id", sa.String(50), nullable=True),
@@ -1631,8 +1631,11 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
     enabled = [s for s in steps if s.get("enabled")]
     disabled_count = len(steps) - len(enabled)
     users = ", ".join(f"user{u['user']}={u['tag']}" for u in scn.get("users_config", []))
-    tag_by_user = scn.get("_tag_by_user") or {}
-    verify_count = sum(1 for s in enabled if s["action_type"] == "verify")
+    verify_count = sum(
+        1 for s in enabled
+        for _ in ((s.get("action_params") or {}).get("verify") if s["action_type"] == "verify"
+                  else s.get("verify") or [])
+    )
     lines = [
         f"# 场景：{scn['name']}",
         f"- 设备池: {scn['namespace']}",
@@ -1645,7 +1648,7 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
         type_name = TYPE_NAMES.get(s["action_type"], s["action_type"])
         src = "（手动插入）" if s.get("source") == "manual" else ""
         lines.append("")
-        lines.append(f"## STEP {s['seq']} [user{s['user']}·{tag_by_user.get(s['user'], '')}] {type_name}{src}")
+        lines.append(f"## STEP {s['seq']} [user{s['user']}·{(scn['_tag_by_user'] or {}).get(s['user'], '')}] {type_name}{src}")
         lines.append(f"- 动作: {s['action_type']}")
         if params.get("target"):
             lines.append(f"- 目标文字: {params['target']}")
@@ -1655,10 +1658,8 @@ def render_markdown(scn: dict, steps: list[dict]) -> str:
             lines.append(f"- 超时: {params['timeout']}ms")
         if s.get("screenshot_url"):
             lines.append(f"- 截图: screenshots/step{s['seq']}.png")
-        if s["action_type"] == "verify":
-            lines.append(
-                f"- 验证点: {params.get('sub', '')}「{params.get('target', '')}」{params.get('timeout', '')}s"
-            )
+        for v in (s.get("verify") or []):
+            lines.append(f"- 验证点: {v['sub']}「{v['target']}」{v.get('timeout', '')}s")
         if s.get("note"):
             lines.append(f"- 备注: {s['note']}")
     return "\n".join(lines) + "\n"
@@ -3258,14 +3259,7 @@ python scripts/init_all_menus.py
 5. 点「插入步骤」→ 多设备快照步骤出现在操作流顶部
 6. 倒计时归零（可临时把 SCENARIO_MAX_OCCUPY_MINUTES 调小验证）→ 强制释放回列表
 7. 结束并保存 → 编辑器树状时间线展示，批量/撤销/归类/导出可用
-8. 导出 zip 解包验证 `steps.md` 字段与 `screenshots/`（截图为 `.jpg`）
-9. 补齐批次：卡片「+验证」插入验证点（默认继承 target，timeout 5s）→ 橙色标签 → 抽屉可编辑 sub/target/timeout → 导出含 `- 验证点:` 行
-10. 补齐批次：「插入AW」弹窗 6 类（cmd_exec 含后台执行 switch / start_app / stop_app / navigate / press / wait）+ 归属用户 → 追加到时间线末尾可调序
-11. 补齐批次：卡片类型标签点击 → 分组菜单（点击/输入/手势按键/验证/应用系统）→ 换类型；选验证组转 verify 步骤
-12. 补齐批次：缩略图点击 → 页内灯箱（大图 + 信息条 + extra_shots 多图切换，Esc/空白关闭）
-13. 补齐批次：抽屉打开步骤 → OCR 热区接口可用（需配置 `OCR_SERVICE_URL`；未配置降级 `{items:[]}` 不报错）
-14. 补齐批次：工作台「插入备注」→ 操作流出现 note 步骤（附当前画面）→ 编辑器显示备注文本 → 导出含 `- 备注: {text}` 行
-15. 补齐批次：新建场景走配置弹窗（名称/描述/设备池下拉/用户行标签增删）→ 校验禁用 → 创建并进工作台
+8. 导出 zip 解包验证 `steps.md` 字段与 `screenshots/`
 
 - [ ] **Step 4: Commit**
 
@@ -3284,86 +3278,11 @@ git commit -m "feat(scenario): 菜单种子(场景回放/场景列表)"
 
 ## 一版有意简化项（相对 spec §3/§5.3，按体验反馈再补）
 
-> **补齐批次（Task 19-22）后状态**：下表 6 项中 5 项已在本分支补齐——配置弹窗（Task 22）、看大图→灯箱（Task 21）、归类入口→分组菜单（Task 21）、插入AW（Task 21）、备注（Task 22）；`GET /ocr/{shot_id}` 热区数据接口已实现（Task 19），但**抽屉内叠加 OCR 文字热区点击选取**仍未做（保持手输目标文字，属交互层二期）。
-
 | 简化项 | 一版实现 | spec 完整形态 |
 |---|---|---|
-| 新建场景配置 | ~~列表 prompt 名称~~ → 配置弹窗（名称/描述/设备池/用户行标签）已补齐 | 配置弹窗：描述/设备池/用户行增删/标签下拉 |
-| OCR 热区标注 | 抽屉内手输目标文字（`GET /ocr/{shot_id}` 数据接口已实现，前端热区叠加未做） | 截图上叠加 OCR 文字热区点击选取 |
-| 看大图 | ~~缩略图点击新窗口~~ → 页内灯箱已补齐 | 页内灯箱（前后对比） |
-| 归类入口 | ~~抽屉内 ElSelect~~ → 卡片分组菜单已补齐（抽屉下拉同步分组化） | 卡片类型标签点击弹出分组菜单 |
-| 编辑器"插入AW" | → 插入弹窗已补齐（cmd_exec/start_app/stop_app/navigate/press/wait + 用户归属） | 插入 cmd_exec/start_app/navigate/press/wait 弹窗 |
-| 录制工作台"手动打点备注" | → 单设备备注已补齐（note 步骤 + 操作前画面附图 + 导出渲染） | 单设备备注节点 |
-
----
-
-# 补齐批次（Task 19-23，用户裁定：一版简化项 + 过程遗留全部实现）
-
-> 全部在 `feat/scenario-replay` / `feat/recording-session` 分支上继续，模式与既有任务一致（TDD/类型检查/逐任务审查）。
-
-### Task 19: 后端补齐（OCR 端点 / 孤儿截图清理 / 导出契约冻结）
-
-**Files:**
-- Modify: `backend-fastapi/app/config.py`（Settings 加 `OCR_SERVICE_URL: str = ""`；dev.env 加示例地址）
-- Modify: `backend-fastapi/core/scenario/api.py`（追加 `GET /{scenario_id}/ocr/{shot_id}`）
-- Create: `backend-fastapi/core/scenario/ocr_proxy.py`（直调 OCR 服务，不经设备 worker——编辑期设备可能已释放）
-- Modify: `backend-fastapi/core/scenario/service.py`（`abandon`/删除场景时删磁盘目录 `SCENARIO_SCREENSHOT_PATH/{scenario_id}/`）
-- Modify: `backend-fastapi/core/scenario/exporter.py`（渲染 `- 匹配: {match_mode}` 行（params 有 match_mode 时）；zip 截图命名 `.jpg`（JPEG 字节），md 引用同步为 `screenshots/step{seq}.jpg`）
-- Modify: `backend-fastapi/tests/test_scenario_exporter.py`（断言更新 .jpg 与 - 匹配: 行）
-
-**Interfaces / 行为:**
-- OCR 端点：查 shot（须属于该 scenario，否则 404）；`ocr_result` 已缓存直接返回；否则 `ocr_proxy.extract(b64)` 调 `POST {OCR_SERVICE_URL}/ocr/get_ocr_infos`（请求/响应字段以 `D:\code\autotest\common\ocr_client.py` 实际协议为准，实施者先读该文件），结果规范化为 `[{text, bbox, center}]` 存 `shot.ocr_result` 并返回；OCR_SERVICE_URL 未配置或调用失败 → 返回 `{items: []}`（前端降级为手输，不 500）
-- abandon/删除：软删记录后 `shutil.rmtree(截图目录, ignore_errors=True)`（asyncio.to_thread）
-- 导出：`- 匹配:` 仅当 params 含 match_mode；截图引用与 zip 成员统一 `.jpg`
-
-**验收:** 新增/更新测试全绿（OCR 端点 mock httpx、abandon 清目录、exporter 断言更新）；`from main import app` ok。
-
-### Task 20: worker 补齐（stop 排空队列 / 上报重试）
-
-**Files:**
-- Modify: `D:\code\autotest\worker\recording\session.py`
-- Modify: `D:\code\autotest\tests\recording\test_session.py`
-
-**Interfaces / 行为:**
-- `stop(device_id)`：移除会话前**同步排空**该设备会话相关的在途队列条目（deadline 2s），确保 stop 响应前在途步骤已尝试上报（消除 ≤1s 丢步窗口）
-- 上报失败重试：步骤带 retry 计数，失败重新入队（放回队首），最多 3 次，超限丢弃 + warning 日志
-- 测试：stop 排空断言（stop 后 posted 包含在途步骤）；失败重试断言（fake _post_steps 前 2 次失败第 3 次成功）
-
-**验收:** tests/recording 全绿；既有 screen/pointer 测试无回归。
-
-### Task 21: 编辑器补齐（验证点 UI / 插入 AW 弹窗 / 归类分组菜单 / 灯箱）
-
-**Files:**
-- Modify: `web/apps/web-ele/src/views/scenario/edit.vue`
-- Modify: `web/apps/web-ele/src/views/scenario/components/StepDrawer.vue`
-- Create: `web/apps/web-ele/src/views/scenario/components/InsertAwModal.vue`
-- Create: `web/apps/web-ele/src/views/scenario/components/Lightbox.vue`
-- Create: `web/apps/web-ele/src/views/scenario/components/TypeGroupMenu.vue`（或用 ElPopover 内联实现）
-
-**Interfaces / 行为（对齐定稿原型 v7）:**
-- 验证点（对齐用户需求 3.3）：抽屉「在当前步骤后插入验证点」按钮 + 类型选择（ocr_wait/ocr_assert/image_assert/ocr_exist，默认 ocr_assert）+ 目标（默认继承当前步骤 target）+ 超时（默认 5s）→ `pushHist()` 后在 steps 数组当前步骤后插入 `{user: 同当前, source:'verify', action_type:'verify', action_params:{sub,target,timeout}, enabled:true}`；抽屉编辑 verify 步骤时渲染 sub/target/timeout 表单；时间线上 verify 步骤橙标签展示（已有）
-- 插入 AW（对齐用户需求 3.4）：头部按钮 → InsertAwModal：类型下拉（cmd_exec/start_app/stop_app/navigate/press/wait）+ 按类型字段（cmd_exec: 命令 textarea + 后台执行 switch→action_params.background；start_app/stop_app: 包名/路径；navigate: URL；press: 按键；wait: 秒数）+ 归属用户选择（场景用户）→ 插入 `{source:'manual', 无id无截图}` 到时间线末尾（可 ↑↓ 调序），替换现有"二期提示"
-- 归类分组菜单：卡片类型标签点击 → 分组下拉（点击[ocr_click/image_click/click]、输入[ocr_input/input/paste]、手势按键[swipe/scroll/press]、验证[ocr_wait/ocr_assert/image_assert/ocr_exist→转 verify 步骤]、应用系统[start_app/stop_app/cmd_exec/navigate/wait]）→ 改 action_type（选验证组则转 verify：action_type='verify', source='verify', sub=所选, target 继承）；抽屉内类型下拉与卡片入口共用同一映射
-- 灯箱：缩略图点击 → 全屏 overlay（大图 + STEP n/user/类型/内容 + Esc/空白关闭）替换 window.open
-- 全程 pushHist 语义：结构性变更（插入/删除/转验证点）先 pushHist
-
-**验收:** `pnpm check:type` 全清；手动冒烟按组件行为逐项核对。
-
-### Task 22: 工作台单设备备注 + 列表配置弹窗
-
-**Files:**
-- Modify: `web/apps/web-ele/src/views/scenario/record.vue`（每 Tab 面板底加「插入备注」：POST steps/batch `{user, source:'manual', action_type:'note', action_params:{text}, screenshot_b64: 当前面壁截图}`——操作前画面即备注附图）
-- Modify: `web/apps/web-ele/src/views/scenario/list.vue`（新建场景改 ElDialog：名称/描述/设备池下拉(namespaceStore)/用户行增删(user+tag，tag select 数据=getTagOptionsApi(namespace))→ createScenarioApi → startRecordApi → 跳工作台）
-- Modify: `backend-fastapi/core/scenario/exporter.py`（TYPE_NAMES 加 `'note': '备注'`；note 步骤渲染 `- 备注: {params.text}`）
-
-**Interfaces / 行为:**
-- note 步骤：source='manual'，action_type='note'，action_params={text}，screenshot=当前设备画面（操作前）；导出渲染备注行；编辑器 contentText 显示备注文本；抽屉可编辑 text
-- 配置弹窗：设备池下拉复用 `views/env-machine/store.ts` 的 namespaceStore 模式；标签下拉数据 `getTagOptionsApi(namespace)` 切换池时刷新；用户行默认 A/B，可增删（字母顺序 A/B/C…）；至少 1 个用户校验
-
-**验收:** typecheck 全清；后端 exporter 测试更新通过。
-
-### Task 23: 补齐批次终审复核 + 验收清单更新
-
-- 对 Task 19-22 的 diff 做整批复审（跨任务一致性：note 步骤在 导出/编辑器/工作台 三处的行为闭环、OCR 端点安全面、worker 重试幂等）
-- 更新 spec §6 导出契约（.jpg、- 匹配:、note）与 Task 18 验收清单（追加验证点/插入AW/OCR热区/备注/配置弹窗项）
-- Commit 文档更新
+| 新建场景配置 | 列表 prompt 名称 + 默认双用户(A/web,B/windows)，namespace 固定 Gamma | 配置弹窗：描述/设备池/用户行增删/标签下拉（tag-options 接口已实现） |
+| OCR 热区标注 | 抽屉内手输目标文字（`GET /ocr/{shot_id}` 接口未实现） | 截图上叠加 OCR 文字热区点击选取 |
+| 看大图 | 缩略图点击新窗口打开截图 | 页内灯箱（前后对比） |
+| 归类入口 | 抽屉内 ElSelect 类型下拉 | 卡片类型标签点击弹出分组菜单 |
+| 编辑器"插入AW" | 暂缺（worker 步骤与手动快照已覆盖主链路） | 插入 cmd_exec/start_app/navigate/press/wait 弹窗 |
+| 录制工作台"手动打点备注" | 暂缺（插入步骤已覆盖多设备快照） | 单设备备注节点 |

@@ -61,10 +61,6 @@ async def lifespan(app: FastAPI):
     if is_leader:
         from core.env_machine.scheduler import reload_machine_status_after_restart
         spawn_background_task(reload_machine_status_after_restart(), name="reload-machine-status")
-
-        # 3. 场景录制超时兜底清理（仅领导权实例执行，每 2 分钟）
-        from core.scenario.cleanup import setup_scenario_scheduler
-        await setup_scenario_scheduler()
     # ========== 执行机管理模块启动初始化结束 ==========
 
     # ========== 权限缓存失效监听（所有 worker，保证多进程权限一致） ==========
@@ -178,11 +174,6 @@ app.include_router(public_config_center_router)
 html_path = Path(settings.TEST_REPORT_HTML_PATH)
 html_path.mkdir(parents=True, exist_ok=True)
 app.mount("/test-reports-html", StaticFiles(directory=str(html_path)), name="test-reports")
-
-# 场景回放截图静态文件（公开访问，与测试报告同模式）
-_scenario_shot_path = Path(settings.SCENARIO_SCREENSHOT_PATH)
-_scenario_shot_path.mkdir(parents=True, exist_ok=True)
-app.mount("/scenario-shots", StaticFiles(directory=str(_scenario_shot_path)), name="scenario-shots")
 
 
 @app.get("/", tags=["根路径"])

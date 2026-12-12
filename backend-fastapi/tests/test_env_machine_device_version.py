@@ -61,13 +61,13 @@ def test_upgrade_adds_nullable_device_version_and_downgrade_removes_it():
     assert migration.op.calls == [("drop_column", ("env_machine", "device_version"), {})]
 
 
-def test_migration_follows_merge_head_and_stays_single_head(monkeypatch):
-    """迁移接在合并头 d7a8e9f0b1c2 之后，全库仍只有一个头。"""
+def test_migration_follows_test_report_head_and_stays_single_head(monkeypatch):
+    """迁移接在测试报告迁移 c3e5a7f9b1d2 之后，全库仍只有一个头。"""
     monkeypatch.chdir(BACKEND_DIR)
     script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
     migration = load_migration()
 
-    assert migration.down_revision == "d7a8e9f0b1c2"
+    assert migration.down_revision == "c3e5a7f9b1d2"
     assert script.get_heads() == [migration.revision]
 
 

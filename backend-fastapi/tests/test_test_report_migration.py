@@ -88,24 +88,16 @@ def test_downgrade_restores_previous_structure():
     ]
 
 
-def test_migration_follows_previous_head_and_merges_into_single_head(monkeypatch):
-    """
-    测试报告迁移接在 b2d4e6f8a0c1 之后，与场景回放的迁移链（20261115_scnatom）由合并迁移
-    d7a8e9f0b1c2 收成唯一的头：两条链分叉后合并，库可能停在任一条上，单头才能 upgrade head；
-    合并点之后接的新迁移不改变这一约束
-    """
+def test_migration_follows_previous_head_and_leaves_single_head(monkeypatch):
+    """测试报告迁移接在 b2d4e6f8a0c1 之后；之后接的新迁移不改变全库单头才能 upgrade head 的约束"""
     monkeypatch.chdir(BACKEND_DIR)
     script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
     migration = load_migration()
 
     assert migration.down_revision == "b2d4e6f8a0c1"
-    # 合并点之后还会接新的迁移：只要求全库仍是单头，且合并点在唯一头的祖先链上
-    heads = script.get_heads()
-    assert len(heads) == 1
-    assert "d7a8e9f0b1c2" in {rev.revision for rev in script.walk_revisions()}
-    assert set(script.get_revision("d7a8e9f0b1c2").down_revision) == {
-        migration.revision, "20261115_scnatom",
-    }
+    # 本迁移之后还会接新的迁移：只要求全库仍是单头，且本迁移在唯一头的祖先链上
+    (head,) = script.get_heads()
+    assert migration.revision in {rev.revision for rev in script.walk_revisions(head=head)}
 
 
 def test_models_match_the_migrated_structure():
