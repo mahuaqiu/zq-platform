@@ -48,6 +48,7 @@ import { copyToClipboard } from '#/utils/clipboard';
 
 import { buildDeployScript, resolveSelectedMachines } from './deploy-script';
 import CommandTaskHistory from './modules/CommandTaskHistory.vue';
+import DeviceTypeLabel from './modules/DeviceTypeLabel.vue';
 import { useNamespaceStore } from './store';
 
 defineOptions({ name: 'EnvMachineConfigPage' });
@@ -1103,7 +1104,14 @@ onMounted(async () => {
                         :key="opt.value"
                         :label="opt.label"
                         :value="opt.value"
-                      />
+                      >
+                        <!-- “全部”没有对应图标，只显示文字 -->
+                        <DeviceTypeLabel
+                          v-if="opt.value !== 'all'"
+                          :type="opt.value"
+                        />
+                        <template v-else>{{ opt.label }}</template>
+                      </ElOption>
                     </ElSelect>
                     <span v-if="deviceTypeFilterHint" class="filter-hint">{{
                       deviceTypeFilterHint
@@ -1218,22 +1226,13 @@ onMounted(async () => {
                     <ElTableColumn
                       prop="device_type"
                       label="设备类型"
-                      min-width="80"
+                      min-width="140"
                     >
                       <template #default="scope">
-                        <template v-if="scope?.row">
-                          {{
-                            scope.row.device_type === 'windows'
-                              ? 'Windows'
-                              : scope.row.device_type === 'mac'
-                                ? 'Mac'
-                                : scope.row.device_type === 'harmony_mobile'
-                                  ? '鸿蒙移动'
-                                  : scope.row.device_type === 'harmony_pc'
-                                    ? '鸿蒙 PC'
-                                    : scope.row.device_type
-                          }}
-                        </template>
+                        <DeviceTypeLabel
+                          v-if="scope?.row"
+                          :type="scope.row.device_type"
+                        />
                       </template>
                     </ElTableColumn>
                     <ElTableColumn

@@ -31,6 +31,7 @@ import {
   updateUpgradeConfigApi,
 } from '#/api/core/env-machine-upgrade';
 
+import DeviceTypeLabel from './modules/DeviceTypeLabel.vue';
 import { useNamespaceStore } from './store';
 import { countWaiting } from './upgrade-queue';
 
@@ -478,7 +479,14 @@ onMounted(async () => {
                   :key="opt.value"
                   :label="opt.label"
                   :value="opt.value"
-                />
+                >
+                  <!-- “全部”没有对应图标，只显示文字 -->
+                  <DeviceTypeLabel
+                    v-if="opt.value !== 'all'"
+                    :type="opt.value"
+                  />
+                  <template v-else>{{ opt.label }}</template>
+                </ElOption>
               </ElSelect>
             </div>
             <div class="filter-item">
@@ -551,18 +559,10 @@ onMounted(async () => {
               <ElTableColumn
                 prop="device_type"
                 label="设备类型"
-                min-width="100"
+                min-width="140"
               >
                 <template #default="{ row }">
-                  {{
-                    row.device_type === 'windows'
-                      ? 'Windows'
-                      : row.device_type === 'mac'
-                        ? 'Mac'
-                        : row.device_type === 'harmony_mobile'
-                          ? '鸿蒙移动'
-                          : '鸿蒙 PC'
-                  }}
+                  <DeviceTypeLabel :type="row.device_type" />
                 </template>
               </ElTableColumn>
               <ElTableColumn prop="version" label="当前版本" min-width="120">
@@ -634,18 +634,10 @@ onMounted(async () => {
               <ElTableColumn
                 prop="device_type"
                 label="设备类型"
-                min-width="100"
+                min-width="140"
               >
                 <template #default="{ row }">
-                  {{
-                    row.device_type === 'windows'
-                      ? 'Windows'
-                      : row.device_type === 'mac'
-                        ? 'Mac'
-                        : row.device_type === 'harmony_mobile'
-                          ? '鸿蒙移动'
-                          : '鸿蒙 PC'
-                  }}
+                  <DeviceTypeLabel :type="row.device_type" />
                 </template>
               </ElTableColumn>
               <ElTableColumn

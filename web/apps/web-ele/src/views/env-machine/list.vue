@@ -50,12 +50,12 @@ import {
   buildEnableBlockMessage,
   buildExtraMessageGroups,
   formatExtraMessage,
-  getDeviceTypeText,
   getMissingExtraMessageTags,
   getStatusClass,
   getStatusText,
   parseExtraMessage,
 } from './modules/common';
+import DeviceTypeLabel from './modules/DeviceTypeLabel.vue';
 import { useNamespaceStore } from './store';
 import { DEVICE_TYPE_OPTIONS, supportsWorkerLog } from './types';
 
@@ -781,7 +781,9 @@ onMounted(async () => {
                 :key="opt.value"
                 :label="opt.label"
                 :value="opt.value"
-              />
+              >
+                <DeviceTypeLabel :type="opt.value" />
+              </ElOption>
             </ElSelect>
           </div>
           <div class="env-search-item">
@@ -880,9 +882,10 @@ onMounted(async () => {
               {{ getNamespaceText(row.namespace) }}
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="device_type" label="机器类型" min-width="90">
+          <!-- 列宽要放得下“图标 + 名称”：最宽的“鸿蒙移动”约 86px，加上单元格两侧共 44px 的内边距 -->
+          <ElTableColumn prop="device_type" label="机器类型" min-width="140">
             <template #default="{ row }">
-              {{ getDeviceTypeText(row.device_type) }}
+              <DeviceTypeLabel :type="row.device_type" />
             </template>
           </ElTableColumn>
           <ElTableColumn prop="ip" label="机器信息" min-width="120">
