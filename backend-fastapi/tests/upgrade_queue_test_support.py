@@ -36,6 +36,9 @@ class SqliteSession:
     async def refresh(self, obj):
         self._session.refresh(obj)
 
+    async def delete(self, obj):
+        self._session.delete(obj)
+
     def read(self, stmt):
         """测试断言用的只读查询，不计入被测代码的查询次数"""
         return self._session.execute(stmt).all()
@@ -55,16 +58,20 @@ class SessionContext:
 
 
 def queue_rows(db):
-    """读回队列表中未软删的 (machine_id, status)，按机器 ID、状态排序（同一机器的多行顺序才确定）"""
+    """读回队列表里所有行的 (machine_id, status)，按机器 ID、状态排序（同一机器的多行顺序才确定）
+
+    不带 is_deleted 过滤：队列记录是物理删除，只有查全部行才能证明记录确实没了，而不是被标记成已删除
+    """
     rows = db.read(
         select(WorkerUpgradeQueue.machine_id, WorkerUpgradeQueue.status)
-        .where(WorkerUpgradeQueue.is_deleted.is_(False))
         .order_by(WorkerUpgradeQueue.machine_id, WorkerUpgradeQueue.status)
     )
     return [tuple(row) for row in rows]
 
 
-def add_queue(db, machine_id, status, created_at=None, completed_at=None, device_type="windows"):
+def add_queue(
+    db, machine_id, status, created_at=None, completed_at=None, device_type="windows", is_deleted=False
+):
     db.add(WorkerUpgradeQueue(
         machine_id=machine_id,
         target_version="2.0.0",
@@ -73,6 +80,7 @@ def add_queue(db, machine_id, status, created_at=None, completed_at=None, device
         status=status,
         created_at=created_at or datetime.now(),
         completed_at=completed_at,
+        is_deleted=is_deleted,
     ))
 
 

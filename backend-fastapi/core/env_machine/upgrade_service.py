@@ -75,7 +75,13 @@ class WorkerUpgradeConfigService:
 
 
 class WorkerUpgradeQueueService:
-    """升级队列服务"""
+    """升级队列服务
+
+    队列记录的删除一律物理删除（移除队列、定时清理、被取代的 failed 记录）。
+    查询里保留 is_deleted 过滤，是为了挡住改成物理删除之前留下的软删数据：
+    那些行不再参与任何业务，但不能让它们重新出现在队列里——尤其是曾被手动移除的
+    waiting 记录，否则机器会被再次下发升级。
+    """
 
     @staticmethod
     async def get_waiting_by_machine_id(db: AsyncSession, machine_id: str) -> Optional[WorkerUpgradeQueue]:
@@ -153,20 +159,20 @@ class WorkerUpgradeQueueService:
 
     @staticmethod
     async def delete_by_id(db: AsyncSession, queue_id: str) -> bool:
-        """删除队列项"""
+        """移除队列项（物理删除）"""
         result = await db.execute(
             select(WorkerUpgradeQueue).where(WorkerUpgradeQueue.id == queue_id)
         )
         item = result.scalar_one_or_none()
         if item and item.status == "waiting":
-            item.is_deleted = True
+            await db.delete(item)
             await db.commit()
             return True
         return False
 
     @staticmethod
     async def cleanup_completed(db: AsyncSession, days: int = 7) -> int:
-        """清理 completed 记录"""
+        """清理 completed 记录（物理删除）"""
         threshold = datetime.now() - timedelta(days=days)
         result = await db.execute(
             select(WorkerUpgradeQueue).where(
@@ -179,39 +185,39 @@ class WorkerUpgradeQueueService:
         items = result.scalars().all()
         count = 0
         for item in items:
-            item.is_deleted = True
+            await db.delete(item)
             count += 1
         await db.commit()
         return count
 
     @staticmethod
     async def cleanup_failed(db: AsyncSession, days: int = 7) -> int:
-        """清理 failed 记录。
+        """清理 failed 记录（物理删除）。
 
         waiting 超时转 failed 时不写 completed_at，所以统一按入队时间 created_at 判断，
         否则这批记录（最常见的失败来源）永远清不掉。
+        不带 is_deleted 过滤：早先被软删的 failed 记录也一并真正清掉。
         """
         threshold = datetime.now() - timedelta(days=days)
         result = await db.execute(
             select(WorkerUpgradeQueue).where(
                 and_(
                     WorkerUpgradeQueue.status == "failed",
-                    WorkerUpgradeQueue.created_at < threshold,
-                    WorkerUpgradeQueue.is_deleted.is_(False)
+                    WorkerUpgradeQueue.created_at < threshold
                 )
             )
         )
         items = result.scalars().all()
         count = 0
         for item in items:
-            item.is_deleted = True
+            await db.delete(item)
             count += 1
         await db.commit()
         return count
 
     @staticmethod
-    async def soft_delete_failed_for_machines(db: AsyncSession, machine_ids: List[str]) -> int:
-        """把指定机器已有的 failed 记录软删（不带 commit，由调用者统一 commit）。
+    async def delete_failed_for_machines(db: AsyncSession, machine_ids: List[str]) -> int:
+        """物理删除指定机器已有的 failed 记录（不带 commit，由调用者统一 commit）。
 
         机器已经升到目标版本，或者有了新的升级尝试（立即下发成功、重新入队）之后，
         之前的失败记录已被取代，继续留在队列里只会让人误以为还没升级。
@@ -223,15 +229,14 @@ class WorkerUpgradeQueueService:
             select(WorkerUpgradeQueue).where(
                 and_(
                     WorkerUpgradeQueue.machine_id.in_(machine_ids),
-                    WorkerUpgradeQueue.status == "failed",
-                    WorkerUpgradeQueue.is_deleted.is_(False)
+                    WorkerUpgradeQueue.status == "failed"
                 )
             )
         )
         items = result.scalars().all()
         count = 0
         for item in items:
-            item.is_deleted = True
+            await db.delete(item)
             count += 1
         return count
 
@@ -648,7 +653,7 @@ class UpgradeService:
                 response.failed_count += 1
 
         # 已升级 / 立即下发成功 / 重新入队 的机器，之前的 failed 记录已被取代
-        await WorkerUpgradeQueueService.soft_delete_failed_for_machines(db, superseded_machine_ids)
+        await WorkerUpgradeQueueService.delete_failed_for_machines(db, superseded_machine_ids)
         await db.commit()
         return response
 

@@ -21,21 +21,21 @@ from tests.upgrade_queue_test_support import (
 )
 
 
-class TestSoftDeleteFailedForMachines:
-    """机器有了新的升级尝试后，它之前的 failed 记录被软删"""
+class TestDeleteFailedForMachines:
+    """机器有了新的升级尝试后，它之前的 failed 记录被物理删除"""
 
-    async def test_only_failed_records_of_given_machines_are_retired(self, queue_db):
+    async def test_only_failed_records_of_given_machines_are_removed(self, queue_db):
         add_queue(queue_db, "m-1", "failed")
         add_queue(queue_db, "m-1", "waiting")
         add_queue(queue_db, "m-1", "completed")
         add_queue(queue_db, "m-2", "failed")
         add_queue(queue_db, "m-9", "failed")
 
-        retired = await WorkerUpgradeQueueService.soft_delete_failed_for_machines(
+        removed = await WorkerUpgradeQueueService.delete_failed_for_machines(
             queue_db, ["m-1", "m-2"]
         )
 
-        assert retired == 2
+        assert removed == 2
         assert queue_rows(queue_db) == [
             ("m-1", "completed"),
             ("m-1", "waiting"),
@@ -45,19 +45,19 @@ class TestSoftDeleteFailedForMachines:
     async def test_leaves_commit_to_the_caller(self, queue_db):
         add_queue(queue_db, "m-1", "failed")
 
-        await WorkerUpgradeQueueService.soft_delete_failed_for_machines(queue_db, ["m-1"])
+        await WorkerUpgradeQueueService.delete_failed_for_machines(queue_db, ["m-1"])
 
         assert queue_db.commits == 0
 
     async def test_no_machine_ids_means_no_query(self, queue_db):
-        retired = await WorkerUpgradeQueueService.soft_delete_failed_for_machines(queue_db, [])
+        removed = await WorkerUpgradeQueueService.delete_failed_for_machines(queue_db, [])
 
-        assert retired == 0
+        assert removed == 0
         assert queue_db.queries == 0
 
 
 class TestCleanupFailed:
-    """定时清理：超过保留期的 failed 记录被软删"""
+    """定时清理：超过保留期的 failed 记录被物理删除"""
 
     async def test_old_failed_records_are_cleaned_even_without_completed_at(self, queue_db):
         # waiting 超时转 failed 的记录不写 completed_at，只能按入队时间判断
@@ -76,6 +76,19 @@ class TestCleanupFailed:
             ("still-waiting", "waiting"),
         ]
         assert queue_db.commits == 1
+
+
+class TestCleanupFailedPurgesLegacySoftDeletedRows:
+    """改成物理删除之前被软删的 failed 记录，定时清理顺手真正删掉"""
+
+    async def test_old_soft_deleted_rows_are_purged_too(self, queue_db):
+        add_queue(queue_db, "legacy", "failed", created_at=EIGHT_DAYS_AGO, is_deleted=True)
+        add_queue(queue_db, "recent", "failed", created_at=YESTERDAY, is_deleted=True)
+
+        cleaned = await WorkerUpgradeQueueService.cleanup_failed(queue_db, days=7)
+
+        assert cleaned == 1
+        assert queue_rows(queue_db) == [("recent", "failed")]
 
 
 class TestCleanupJob:
