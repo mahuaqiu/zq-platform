@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import type { ExtraMessageGroup } from './modules/common';
 import type { DeviceType } from './types';
 
 import type {
@@ -29,6 +30,7 @@ import {
   ElSelect,
   ElTable,
   ElTableColumn,
+  ElTooltip,
 } from 'element-plus';
 
 import {
@@ -46,6 +48,7 @@ import CodeEditor from '#/components/zq-form/code-editor/code-editor.vue';
 import LogDialogV2 from './LogDialogV2.vue';
 import {
   buildEnableBlockMessage,
+  buildExtraMessageGroups,
   formatExtraMessage,
   getDeviceTypeText,
   getMissingExtraMessageTags,
@@ -559,6 +562,19 @@ function opsOf(row: EnvMachine) {
   );
 }
 
+// 按行预计算扩展信息的分组：悬浮提示按组展示，多组标签配置时比整段 JSON 易读
+const extraGroupsMap = computed(() => {
+  const map = new Map<string, ExtraMessageGroup[]>();
+  for (const row of tableData.value) {
+    map.set(row.id, buildExtraMessageGroups(row.extra_message));
+  }
+  return map;
+});
+
+function extraGroupsOf(row: EnvMachine): ExtraMessageGroup[] {
+  return extraGroupsMap.value.get(row.id) ?? [];
+}
+
 // 获取选中的设备列表
 function getSelectedMachines(): EnvMachine[] {
   return [...selectedMachinesMap.value.values()];
@@ -949,17 +965,38 @@ onMounted(async () => {
               {{ row.note || '-' }}
             </template>
           </ElTableColumn>
-          <ElTableColumn
-            prop="extra_message"
-            label="扩展信息"
-            min-width="150"
-            show-overflow-tooltip
-          >
+          <ElTableColumn prop="extra_message" label="扩展信息" min-width="150">
             <template #default="{ row }">
-              <template v-if="row.extra_message">
-                {{ formatExtraMessage(row.extra_message) }}
-              </template>
-              <span v-else class="env-dash">-</span>
+              <!-- 单元格照旧单行省略；悬浮提示改为按组展示字段 -->
+              <ElTooltip
+                placement="top-start"
+                effect="light"
+                :show-after="200"
+                :disabled="extraGroupsOf(row).length === 0"
+                popper-class="env-extra-tip"
+              >
+                <template #content>
+                  <div class="env-extra-groups">
+                    <div
+                      v-for="group in extraGroupsOf(row)"
+                      :key="group.title ?? ''"
+                      class="env-extra-group"
+                    >
+                      <div v-if="group.title" class="env-extra-group-title">
+                        {{ group.title }}
+                      </div>
+                      <template v-for="field in group.fields" :key="field.key">
+                        <span class="env-extra-key">{{ field.key }}</span>
+                        <span class="env-extra-value">{{ field.value }}</span>
+                      </template>
+                    </div>
+                  </div>
+                </template>
+                <span v-if="row.extra_message" class="env-extra-cell">
+                  {{ formatExtraMessage(row.extra_message) }}
+                </span>
+                <span v-else class="env-dash">-</span>
+              </ElTooltip>
             </template>
           </ElTableColumn>
           <ElTableColumn prop="version" label="版本" min-width="100">
@@ -1315,8 +1352,8 @@ onMounted(async () => {
   width: 22px;
   height: 22px;
   margin-left: 2px;
-  color: #666;
   vertical-align: middle;
+  color: #666;
   cursor: pointer;
   border-radius: 4px;
 }
@@ -1333,6 +1370,14 @@ onMounted(async () => {
 }
 
 .nowrap {
+  white-space: nowrap;
+}
+
+/* 扩展信息单元格：单行省略（提示改为自定义分组展示，不再用表格自带的溢出提示） */
+.env-extra-cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1410,5 +1455,49 @@ onMounted(async () => {
 .el-popper.env-row-menu .env-dropdown-danger:hover {
   color: #ff4d4f;
   background: #fef0f0;
+}
+
+/* 扩展信息提示(popper 挂 body),scoped 样式够不到,需全局样式 */
+.el-popper.env-extra-tip {
+  max-width: 440px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.el-popper.env-extra-tip .env-extra-groups {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+/* 每组一个两列网格：左列字段名、右列字段值，同组内对齐 */
+.el-popper.env-extra-tip .env-extra-group {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 16px;
+}
+
+.el-popper.env-extra-tip .env-extra-group + .env-extra-group {
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px dashed #e8e8e8;
+}
+
+.el-popper.env-extra-tip .env-extra-group-title {
+  grid-column: 1 / -1;
+  margin-bottom: 2px;
+  font-weight: 600;
+  color: #1890ff;
+}
+
+.el-popper.env-extra-tip .env-extra-key {
+  color: #8c8c8c;
+}
+
+.el-popper.env-extra-tip .env-extra-value {
+  min-width: 0;
+  color: #333;
+  word-break: break-all;
+  white-space: pre-wrap;
 }
 </style>

@@ -142,6 +142,67 @@ export function formatExtraMessage(extra: Record<string, any>): string {
 }
 
 /**
+ * 扩展信息提示里的一行字段
+ */
+export interface ExtraMessageField {
+  key: string;
+  /** 展示值：空值显示为 -，对象/数组压成一行 JSON */
+  value: string;
+}
+
+/**
+ * 扩展信息提示里的一个分组：标签下的对象配置各自成组；顶层的普通字段归入无标题组
+ */
+export interface ExtraMessageGroup {
+  /** 分组标题（标签名）；无标题组为 null */
+  title: null | string;
+  fields: ExtraMessageField[];
+}
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function formatExtraFieldValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') {
+    return '-';
+  }
+  return isPlainObject(value) || Array.isArray(value)
+    ? JSON.stringify(value)
+    : String(value);
+}
+
+/**
+ * 把扩展信息拆成分组，供表格提示逐组展示（多组标签配置时比整段 JSON 易读）
+ * 顶层字段按原顺序处理：对象类型的各自成组，其余集中放在开头的无标题组里
+ */
+export function buildExtraMessageGroups(
+  extra: null | Record<string, any> | undefined,
+): ExtraMessageGroup[] {
+  if (!isPlainObject(extra)) {
+    return [];
+  }
+  const looseFields: ExtraMessageField[] = [];
+  const groups: ExtraMessageGroup[] = [];
+  for (const [key, value] of Object.entries(extra)) {
+    if (isPlainObject(value)) {
+      groups.push({
+        title: key,
+        fields: Object.entries(value).map(([fieldKey, fieldValue]) => ({
+          key: fieldKey,
+          value: formatExtraFieldValue(fieldValue),
+        })),
+      });
+    } else {
+      looseFields.push({ key, value: formatExtraFieldValue(value) });
+    }
+  }
+  return looseFields.length > 0
+    ? [{ title: null, fields: looseFields }, ...groups]
+    : groups;
+}
+
+/**
  * 获取设备类型文本
  */
 export function getDeviceTypeText(type: string): string {
