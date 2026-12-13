@@ -6,7 +6,7 @@
 import asyncio
 import re
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -106,6 +106,9 @@ async def save_upload_log(
     case_name: Optional[str] = None,
 ) -> None:
     """写入或更新一行上传日志：一个 HTML 文件一行，同一个文件重复上传只更新地址和时间"""
+    # 数据库列没有时区，统一存 UTC，避免依赖 PostgreSQL 会话时区。
+    upload_time = datetime.now(timezone.utc).replace(tzinfo=None)
+
     async def load_record() -> Optional[TestReportUploadLog]:
         result = await db.execute(
             select(TestReportUploadLog).where(
@@ -120,7 +123,7 @@ async def save_upload_log(
 
     def apply_update(record: TestReportUploadLog) -> None:
         record.file_url = url
-        record.upload_time = datetime.now()
+        record.upload_time = upload_time
         if task_name:
             record.task_name = task_name
         if case_name:
@@ -136,6 +139,7 @@ async def save_upload_log(
             testcase_block_id=testcase_block_id,
             file_name=file_name,
             file_url=url,
+            upload_time=upload_time,
             task_name=task_name,
             case_name=case_name,
         ))

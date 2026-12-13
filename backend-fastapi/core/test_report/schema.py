@@ -4,10 +4,24 @@
 测试报告 Schema - Test Report Schema
 """
 from typing import Optional, List
-from datetime import datetime
-from pydantic import BaseModel, Field
+from datetime import datetime, timezone
+from pydantic import BaseModel, Field, field_serializer
 
 from app.base_schema import PaginatedResponse
+
+
+class UTCDateTimeResponse(BaseModel):
+    """日报、列表和汇总响应中的无时区时间统一按 UTC 输出。"""
+
+    @field_serializer("*", check_fields=False, when_used="json")
+    def serialize_datetime_as_utc(self, value):
+        if not isinstance(value, datetime):
+            return value
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        else:
+            value = value.astimezone(timezone.utc)
+        return value.isoformat().replace("+00:00", "Z")
 
 
 # ==================== 明细相关 ====================
@@ -63,7 +77,7 @@ class StepDistributionItem(BaseModel):
     count: int
 
 
-class TestReportSummaryResponse(BaseModel):
+class TestReportSummaryResponse(UTCDateTimeResponse):
     """汇总响应"""
     id: str
     task_project_id: str = Field(..., alias="taskProjectID")
@@ -88,7 +102,7 @@ class TestReportSummaryResponse(BaseModel):
         from_attributes = True
 
 
-class TestReportListItem(BaseModel):
+class TestReportListItem(UTCDateTimeResponse):
     """列表项响应"""
     id: str
     task_project_id: str = Field(..., alias="taskProjectID")
@@ -107,7 +121,7 @@ class TestReportListItem(BaseModel):
         from_attributes = True
 
 
-class AggregatedReportSummaryResponse(BaseModel):
+class AggregatedReportSummaryResponse(UTCDateTimeResponse):
     """聚合后的报告汇总响应"""
     id: str
     taskProjectID: str
@@ -129,7 +143,7 @@ class AggregatedReportSummaryResponse(BaseModel):
         populate_by_name = True
 
 
-class DailySummaryResponse(BaseModel):
+class DailySummaryResponse(UTCDateTimeResponse):
     """日报摘要"""
     taskCount: int = 0
     totalCases: int = 0
