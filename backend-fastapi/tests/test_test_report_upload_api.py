@@ -2,11 +2,13 @@
 # -*- coding: utf-8 -*-
 """
 @File: test_test_report_upload_api.py
-@Desc: 上报接口单测：上传日志按 HTML 文件留痕、taskName 可选、上报后触发汇总刷新
+@Desc: 上报接口单测：上传日志按 HTML 文件留痕、taskName / caseName 可选、超长字段截断、上报后触发汇总刷新
 """
 import pytest
+from sqlalchemy import select
 
 from core.test_report import api as report_api
+from core.test_report.model import TestReportDetail
 from core.test_report.schema import FailReportCreate
 from tests.report_test_support import T0, add_upload, read_upload_logs, seed
 
@@ -49,7 +51,7 @@ def upload_env(tmp_path, monkeypatch):
 async def upload(db, file_name="a.html", **overrides):
     # 直接调用端点函数时 Form 默认值不会被解析，所有参数都显式传
     params = dict(
-        taskProjectID="t-1", round=1, testcaseBlockID="blk-1", taskName=None,
+        taskProjectID="t-1", round=1, testcaseBlockID="blk-1", taskName=None, caseName=None,
         file=FakeUploadFile(file_name), db=db,
     )
     params.update(overrides)
@@ -86,6 +88,25 @@ class TestUploadLog:
         logs = {log.file_name: log for log in read_upload_logs(report_db, "t-1")}
         assert logs["a.html"].task_name is None
         assert logs["b.html"].task_name == "名" * 100
+
+    async def test_case_name_is_optional_and_truncated_to_200(self, report_db, upload_env):
+        """成功与失败的用例都带用例名；不带就是 None，超长截断"""
+        await upload(report_db, "a.html")
+        await upload(report_db, "b.html", taskName="登录回归", caseName="名" * 250)
+
+        logs = {log.file_name: log for log in read_upload_logs(report_db, "t-1")}
+        assert logs["a.html"].case_name is None
+        assert logs["b.html"].case_name == "名" * 200
+
+    async def test_reuploading_same_file_fills_in_case_name(self, report_db, upload_env):
+        """老执行器传的行没有用例名：带 caseName 重传同一个文件时补上，不新增行"""
+        await upload(report_db, "a.html")
+
+        await upload(report_db, "a.html", caseName="用例A")
+
+        logs = read_upload_logs(report_db, "t-1")
+        assert len(logs) == 1
+        assert logs[0].case_name == "用例A"
 
     async def test_unique_key_conflict_falls_back_to_updating_existing_row(self, report_db, upload_env):
         """并发重复上传撞唯一键：回滚后改成更新已存在的那一行，不新增也不报错"""
@@ -129,6 +150,23 @@ class TestRefreshTrigger:
 
         assert response.message == "上报成功"
         assert upload_env.requested == ["t-2"]
+
+    async def test_fail_report_truncates_overlong_fields_instead_of_rejecting(self, report_db, upload_env):
+        """失败步骤 / 失败原因超过表字段长度时截断入库，不因超长丢掉失败记录"""
+        response = await report_api.report_fail(
+            FailReportCreate(
+                taskProjectID="t-3", taskName="登录回归", caseName="用例A", caseFailStep="步" * 150,
+                caseFailLog="log", failReason="因" * 800, round=1, testcaseBlockID="blk-1",
+                logUrl=None, failTime=T0,
+            ),
+            db=report_db,
+        )
+
+        assert response.message == "上报成功"
+        rows = report_db.read(select(TestReportDetail).where(TestReportDetail.task_project_id == "t-3"))
+        assert len(rows) == 1
+        assert rows[0][0].case_fail_step == "步" * 100
+        assert rows[0][0].fail_reason == "因" * 500
 
     async def test_filtered_out_task_is_neither_stored_nor_queued(self, report_db, monkeypatch, tmp_path):
         """聚合配置过滤掉的任务：不落库、不入队"""

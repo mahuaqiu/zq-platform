@@ -77,6 +77,22 @@ def _normalize_task_name(task_name: Optional[str]) -> Optional[str]:
     return task_name[:MAX_TASK_NAME_LENGTH]
 
 
+# 上传日志里用例名称字段的最大长度
+MAX_CASE_NAME_LENGTH = 200
+
+
+def _normalize_case_name(case_name: Optional[str]) -> Optional[str]:
+    """上报携带的用例名称：没带就是 None；超过 200 字符截断，不拒绝上传"""
+    if not case_name:
+        return None
+    return case_name[:MAX_CASE_NAME_LENGTH]
+
+
+# 失败明细里失败步骤 / 失败原因字段的最大长度
+MAX_FAIL_STEP_LENGTH = 100
+MAX_FAIL_REASON_LENGTH = 500
+
+
 async def save_upload_log(
     db: AsyncSession,
     task_project_id: str,
@@ -85,6 +101,7 @@ async def save_upload_log(
     file_name: str,
     url: str,
     task_name: Optional[str] = None,
+    case_name: Optional[str] = None,
 ) -> None:
     """写入或更新一行上传日志：一个 HTML 文件一行，同一个文件重复上传只更新地址和时间"""
     async def load_record() -> Optional[TestReportUploadLog]:
@@ -104,6 +121,8 @@ async def save_upload_log(
         record.upload_time = datetime.now()
         if task_name:
             record.task_name = task_name
+        if case_name:
+            record.case_name = case_name
 
     record = await load_record()
     if record is not None:
@@ -116,6 +135,7 @@ async def save_upload_log(
             file_name=file_name,
             file_url=url,
             task_name=task_name,
+            case_name=case_name,
         ))
 
     try:
@@ -144,14 +164,14 @@ async def report_fail(
     if not should_store_task(data.task_project_id):
         return ResponseModel(message="上报成功")
 
-    # 创建明细记录
+    # 有长度上限的字段超长时截断：失败记录丢了比字段被截更糟
     detail = TestReportDetail(
         task_project_id=data.task_project_id,
-        task_name=data.task_name,
-        case_name=data.case_name,
-        case_fail_step=data.case_fail_step,
+        task_name=data.task_name[:MAX_TASK_NAME_LENGTH],
+        case_name=data.case_name[:MAX_CASE_NAME_LENGTH],
+        case_fail_step=data.case_fail_step[:MAX_FAIL_STEP_LENGTH],
         case_fail_log=data.case_fail_log,
-        fail_reason=data.fail_reason,
+        fail_reason=data.fail_reason[:MAX_FAIL_REASON_LENGTH],
         round=data.round,
         testcase_block_id=data.testcase_block_id,
         log_url=data.log_url,
@@ -172,6 +192,7 @@ async def upload_html(
     round: int = Form(..., description="执行轮次"),
     testcaseBlockID: str = Form(..., description="用例块ID"),
     taskName: Optional[str] = Form(None, description="任务名称（可选，超过100字符截断）"),
+    caseName: Optional[str] = Form(None, description="用例名称（可选，超过200字符截断）"),
     file: UploadFile = File(..., description="HTML 文件"),
     db: AsyncSession = Depends(get_db)
 ):
@@ -220,6 +241,7 @@ async def upload_html(
         file_name=safe_filename,
         url=url,
         task_name=_normalize_task_name(taskName),
+        case_name=_normalize_case_name(caseName),
     )
 
     # 触发汇总重算：只是入队（内存集合），不等待计算

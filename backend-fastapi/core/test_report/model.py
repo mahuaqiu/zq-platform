@@ -71,6 +71,7 @@ class TestReportUploadLog(BaseModel):
     file_url = Column(String(500), nullable=False, comment="文件访问URL")
     upload_time = Column(DateTime, nullable=False, server_default=func.now(), index=True, comment="上传时间")
     task_name = Column(String(100), nullable=True, comment="任务名称（上报时可选携带）")  # 新增
+    case_name = Column(String(200), nullable=True, comment="用例名称（上报时可选携带，成功与失败都带）")  # 新增
 
     __table_args__ = (
         Index('idx_task_round_block_file', 'task_project_id', 'round', 'testcase_block_id', 'file_name', unique=True),

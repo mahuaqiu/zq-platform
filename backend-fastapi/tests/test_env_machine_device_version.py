@@ -68,7 +68,9 @@ def test_migration_follows_test_report_head_and_stays_single_head(monkeypatch):
     migration = load_migration()
 
     assert migration.down_revision == "c3e5a7f9b1d2"
-    assert script.get_heads() == [migration.revision]
+    # 本迁移之后还会接新的迁移：只要求全库仍是单头，且本迁移在唯一头的祖先链上
+    (head,) = script.get_heads()
+    assert migration.revision in {rev.revision for rev in script.walk_revisions(head=head)}
 
 
 def test_model_matches_the_migrated_structure():
