@@ -9,6 +9,16 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import {
+  Bottom,
+  Calendar,
+  CircleCheckFilled,
+  CircleCloseFilled,
+  Minus,
+  Tickets,
+  Top,
+  TrendCharts,
+} from '@element-plus/icons-vue';
+import {
   ElButton,
   ElEmpty,
   ElMessage,
@@ -29,15 +39,15 @@ import {
   formatCount,
   formatDayLabel,
   formatDayRange,
-  formatDayTitle,
+  formatDayWord,
   formatWeekday,
-  getCompareClass,
   getPassRateClass,
   shiftDays,
   todayStr,
 } from '../utils';
 import CompareBadge from './CompareBadge.vue';
 import PassRateCell from './PassRateCell.vue';
+import StatCard from './StatCard.vue';
 
 defineOptions({ name: 'DailyReportView' });
 
@@ -71,6 +81,76 @@ const tomorrow = computed(() => {
 const lastUpdate = computed(() => {
   const time = dailySummary.value.lastUpdateTime;
   return time ? formatDayLabel(time, selectedDate.value) : '';
+});
+
+// ---- 摘要右侧的四张统计卡片 ----
+
+/** 当日有执行过的用例才算有数据，否则数字都是 0，不该按"全过 / 失败"上色 */
+const hasData = computed(() => (dailySummary.value.totalCases ?? 0) > 0);
+
+/** 用例总数卡片下面的一句说明：这些用例来自几个任务 */
+const totalSub = computed(() =>
+  hasData.value
+    ? `来自 ${dailySummary.value.taskCount ?? 0} 个任务`
+    : '当日无执行',
+);
+
+/** 失败卡片：有失败标红，零失败标绿，没数据不上色 */
+const failTone = computed<'danger' | 'neutral' | 'success'>(() => {
+  if (!hasData.value) return 'neutral';
+  return dailySummary.value.failTotal ? 'danger' : 'success';
+});
+
+const failIcon = computed(() =>
+  hasData.value && !dailySummary.value.failTotal
+    ? CircleCheckFilled
+    : CircleCloseFilled,
+);
+
+const failSub = computed(() => {
+  if (!hasData.value) return '当日无执行';
+  const failTotal = dailySummary.value.failTotal ?? 0;
+  const ratio = (failTotal / (dailySummary.value.totalCases || 1)) * 100;
+  return failTotal ? `占全部用例的 ${ratio.toFixed(1)}%` : '全部通过';
+});
+
+/** 通过率按接口给的文本拆成数字和百分号（保留接口的小数位）；没数据显示 -- */
+const passRateText = computed(() =>
+  hasData.value
+    ? (dailySummary.value.avgPassRate ?? '0%').replace('%', '')
+    : '--',
+);
+
+const passRatePercent = computed(
+  () => Number.parseFloat(passRateText.value) || 0,
+);
+
+const passRateTone = computed(() =>
+  getPassRateClass(`${passRatePercent.value}%`) === 'is-success'
+    ? 'success'
+    : 'warning',
+);
+
+/** 较前一日 = 当日失败数 − 前一业务日失败数；上升是坏消息，标红 */
+const compareChange = computed(() => dailySummary.value.comparePrevDay ?? null);
+
+const compareTone = computed<'danger' | 'neutral' | 'success'>(() => {
+  const change = compareChange.value;
+  if (change === null || change === 0) return 'neutral';
+  return change > 0 ? 'danger' : 'success';
+});
+
+const compareArrow = computed(() => {
+  const change = compareChange.value;
+  if (change === null || change === 0) return Minus;
+  return change > 0 ? Top : Bottom;
+});
+
+const compareSub = computed(() => {
+  const change = compareChange.value;
+  if (change === null) return '前一日无数据';
+  if (change === 0) return '与前一日持平';
+  return change > 0 ? '比前一日多' : '比前一日少';
 });
 
 async function loadStats() {
@@ -148,17 +228,6 @@ function dotText(day: DailyStat): string {
   return day.failTotal > 0 ? `● ${day.failTotal}败` : '● 全过';
 }
 
-function compareText(v: null | number | undefined): string {
-  if (v === null || v === undefined) return '--';
-  if (v > 0) return `↑ ${v}`;
-  if (v < 0) return `↓ ${Math.abs(v)}`;
-  return '→ 0';
-}
-
-const compareClass = computed(() =>
-  getCompareClass(dailySummary.value.comparePrevDay ?? null),
-);
-
 onMounted(async () => {
   await loadStats();
   await loadData();
@@ -194,51 +263,54 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 当日摘要：左边是业务日和任务数，右边是四个统计 -->
+    <!-- 当日摘要：左边是业务日和任务数，右边是四张统计卡片 -->
     <div class="day-summary">
       <div class="day-summary-main">
         <div class="day-summary-title">
-          {{ formatDayTitle(selectedDate) }}
-          <span class="day-summary-range">
-            （{{ formatDayRange(selectedDate) }}）
-          </span>
+          {{ formatDayWord(selectedDate) }}
+          <span class="day-summary-date">{{ selectedDate.slice(5) }}</span>
         </div>
-        <div class="day-summary-sub">
-          共 {{ dailySummary.taskCount ?? 0 }} 个任务执行
-          <template v-if="lastUpdate"> · 最近更新 {{ lastUpdate }}</template>
+        <div class="day-summary-range">
+          {{ formatDayRange(selectedDate) }}
+        </div>
+        <div v-if="lastUpdate" class="day-summary-meta">
+          <span class="meta-pill">最近更新 {{ lastUpdate }}</span>
         </div>
       </div>
-      <div class="day-summary-stats">
-        <div class="stat">
-          <span class="stat-label">用例总数</span>
-          <span class="stat-value">
-            {{ formatCount(dailySummary.totalCases ?? 0) }}
-          </span>
-        </div>
-        <div class="stat">
-          <span class="stat-label">失败用例</span>
-          <span
-            class="stat-value"
-            :class="dailySummary.failTotal ? 'is-danger' : ''"
-          >
-            {{ formatCount(dailySummary.failTotal ?? 0) }}
-          </span>
-        </div>
-        <div class="stat">
-          <span class="stat-label">平均通过率</span>
-          <span
-            class="stat-value"
-            :class="getPassRateClass(dailySummary.avgPassRate ?? '0%')"
-          >
-            {{ dailySummary.avgPassRate ?? '0%' }}
-          </span>
-        </div>
-        <div class="stat">
-          <span class="stat-label">较前一日</span>
-          <span class="stat-value" :class="compareClass">
-            {{ compareText(dailySummary.comparePrevDay) }}
-          </span>
-        </div>
+      <div class="day-summary-cards">
+        <StatCard
+          label="用例总数"
+          :value="hasData ? formatCount(dailySummary.totalCases ?? 0) : '--'"
+          tone="neutral"
+          :icon="Tickets"
+          :sub="totalSub"
+        />
+        <StatCard
+          label="失败用例"
+          :value="hasData ? formatCount(dailySummary.failTotal ?? 0) : '--'"
+          :tone="failTone"
+          :icon="failIcon"
+          :sub="failSub"
+          :emphasized="hasData"
+        />
+        <StatCard
+          label="平均通过率"
+          :value="passRateText"
+          :unit="hasData ? '%' : ''"
+          :tone="hasData ? passRateTone : 'neutral'"
+          :icon="TrendCharts"
+          :progress="hasData ? passRatePercent : undefined"
+        />
+        <StatCard
+          label="较前一日"
+          :value="
+            compareChange === null ? '--' : formatCount(Math.abs(compareChange))
+          "
+          :tone="compareTone"
+          :arrow="compareChange === null ? undefined : compareArrow"
+          :icon="Calendar"
+          :sub="compareSub"
+        />
       </div>
     </div>
 
@@ -404,66 +476,67 @@ onMounted(async () => {
   color: inherit;
 }
 
+/* 摘要栏：左边业务日，右边四张统计卡片；宽度不够时卡片换到下一行 */
 .day-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 20px;
+  gap: 16px 24px;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
+  padding: 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
+.day-summary-main {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 240px;
+}
+
 .day-summary-title {
-  font-size: 14px;
+  font-size: 22px;
   font-weight: 600;
+  line-height: 26px;
   color: var(--el-text-color-primary);
+}
+
+.day-summary-date {
+  margin-left: 6px;
+  font-size: 16px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
 }
 
 .day-summary-range {
-  font-size: 11px;
-  font-weight: 400;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--el-text-color-secondary);
 }
 
-.day-summary-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--el-text-color-secondary);
-}
-
-.day-summary-stats {
+.day-summary-meta {
   display: flex;
-  gap: 20px;
-  text-align: right;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
 }
 
-.stat-label {
-  display: block;
+.meta-pill {
+  padding: 1px 8px;
   font-size: 11px;
-  color: var(--el-text-color-secondary);
+  line-height: 18px;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
 }
 
-.stat-value {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.stat-value.is-danger {
-  color: var(--el-color-danger);
-}
-
-.stat-value.is-success {
-  color: var(--el-color-success);
-}
-
-.stat-value.is-warning {
-  color: var(--el-color-warning);
-}
-
-.stat-value.is-muted {
-  color: var(--el-text-color-secondary);
+.day-summary-cards {
+  display: flex;
+  flex: 1 1 600px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .time-badge {

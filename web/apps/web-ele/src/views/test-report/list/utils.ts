@@ -46,12 +46,12 @@ export function shiftDays(date: string, days: number): string {
   return ymd(shifted);
 }
 
-/** 日报标题：今天 → "今天 03-29"，昨天 → "昨天 03-28"，其余 → "周六 03-27" */
-export function formatDayTitle(date: string): string {
+/** 业务日的叫法：今天 / 昨天 / 周几 */
+export function formatDayWord(date: string): string {
   const today = todayStr();
-  if (date === today) return `今天 ${date.slice(5)}`;
-  if (date === shiftDays(today, -1)) return `昨天 ${date.slice(5)}`;
-  return `${formatWeekday(date)} ${date.slice(5)}`;
+  if (date === today) return '今天';
+  if (date === shiftDays(today, -1)) return '昨天';
+  return formatWeekday(date);
 }
 
 /** 业务日窗口文案：03-28 15:00 → 03-29 15:00 */

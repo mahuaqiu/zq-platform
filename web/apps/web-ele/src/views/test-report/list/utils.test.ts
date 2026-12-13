@@ -5,7 +5,7 @@ import {
   formatCount,
   formatDayLabel,
   formatDayRange,
-  formatDayTitle,
+  formatDayWord,
   formatExecuteTime,
   formatWeekday,
   getCompareClass,
@@ -31,14 +31,12 @@ describe('day helpers', () => {
   it('formats weekday', () => {
     expect(formatWeekday('2026-03-29')).toBe('周日');
   });
-  it('titles today and yesterday relative to the real today', () => {
-    const today = todayStr();
-    expect(formatDayTitle(today)).toBe(`今天 ${today.slice(5)}`);
-    const yesterday = shiftDays(today, -1);
-    expect(formatDayTitle(yesterday)).toBe(`昨天 ${yesterday.slice(5)}`);
+  it('names today and yesterday relative to the real today', () => {
+    expect(formatDayWord(todayStr())).toBe('今天');
+    expect(formatDayWord(shiftDays(todayStr(), -1))).toBe('昨天');
   });
-  it('titles other days with weekday', () => {
-    expect(formatDayTitle('2026-03-27')).toBe('周五 03-27');
+  it('names other days by weekday', () => {
+    expect(formatDayWord('2026-03-27')).toBe('周五');
   });
   it('formats business day range as MM-DD 15:00', () => {
     expect(formatDayRange('2026-03-29')).toBe('03-28 15:00 → 03-29 15:00');
