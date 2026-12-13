@@ -10,18 +10,15 @@ from pydantic import BaseModel, Field, field_serializer
 from app.base_schema import PaginatedResponse
 
 
-class UTCDateTimeResponse(BaseModel):
-    """日报、列表和汇总响应中的无时区时间统一按 UTC 输出。"""
-
-    @field_serializer("*", check_fields=False, when_used="json")
-    def serialize_datetime_as_utc(self, value):
-        if not isinstance(value, datetime):
-            return value
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        else:
-            value = value.astimezone(timezone.utc)
-        return value.isoformat().replace("+00:00", "Z")
+def serialize_utc_datetime(value: Optional[datetime]) -> Optional[str]:
+    """将无时区数据库时间按 UTC 序列化，供前端转换为本地时间。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
 
 
 # ==================== 明细相关 ====================
@@ -77,7 +74,7 @@ class StepDistributionItem(BaseModel):
     count: int
 
 
-class TestReportSummaryResponse(UTCDateTimeResponse):
+class TestReportSummaryResponse(BaseModel):
     """汇总响应"""
     id: str
     task_project_id: str = Field(..., alias="taskProjectID")
@@ -97,12 +94,16 @@ class TestReportSummaryResponse(UTCDateTimeResponse):
     analysis_status: Optional[str] = Field(None, alias="analysisStatus")
     execute_time: Optional[datetime] = Field(None, alias="executeTime")
 
+    @field_serializer("execute_time", when_used="json")
+    def serialize_execute_time(self, value):
+        return serialize_utc_datetime(value)
+
     class Config:
         populate_by_name = True
         from_attributes = True
 
 
-class TestReportListItem(UTCDateTimeResponse):
+class TestReportListItem(BaseModel):
     """列表项响应"""
     id: str
     task_project_id: str = Field(..., alias="taskProjectID")
@@ -116,12 +117,16 @@ class TestReportListItem(UTCDateTimeResponse):
     compare_change: Optional[int] = Field(None, alias="compareChange")
     rounds: Optional[int] = Field(None, description="最大执行轮次")
 
+    @field_serializer("execute_time", when_used="json")
+    def serialize_execute_time(self, value):
+        return serialize_utc_datetime(value)
+
     class Config:
         populate_by_name = True
         from_attributes = True
 
 
-class AggregatedReportSummaryResponse(UTCDateTimeResponse):
+class AggregatedReportSummaryResponse(BaseModel):
     """聚合后的报告汇总响应"""
     id: str
     taskProjectID: str
@@ -139,11 +144,15 @@ class AggregatedReportSummaryResponse(UTCDateTimeResponse):
     stepDistribution: Optional[List[StepDistributionItem]] = None
     executeTime: Optional[datetime] = None
 
+    @field_serializer("executeTime", when_used="json")
+    def serialize_execute_time(self, value):
+        return serialize_utc_datetime(value)
+
     class Config:
         populate_by_name = True
 
 
-class DailySummaryResponse(UTCDateTimeResponse):
+class DailySummaryResponse(BaseModel):
     """日报摘要"""
     taskCount: int = 0
     totalCases: int = 0
@@ -151,6 +160,10 @@ class DailySummaryResponse(UTCDateTimeResponse):
     avgPassRate: str = "0%"
     comparePrevDay: Optional[int] = None
     lastUpdateTime: Optional[datetime] = None
+
+    @field_serializer("lastUpdateTime", when_used="json")
+    def serialize_last_update_time(self, value):
+        return serialize_utc_datetime(value)
 
 
 class ReportListResponse(PaginatedResponse):
