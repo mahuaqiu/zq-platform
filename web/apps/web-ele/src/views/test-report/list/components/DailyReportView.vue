@@ -1,5 +1,9 @@
 <script lang="ts" setup>
-import type { DailyStat, TestReportListItem } from '#/api/core/test-report';
+import type {
+  DailyStat,
+  DailySummary,
+  TestReportListItem,
+} from '#/api/core/test-report';
 
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -22,21 +26,29 @@ import {
 } from '#/api/core/test-report';
 
 import {
-  formatCompareChange,
+  formatCount,
   formatDayLabel,
+  formatDayRange,
+  formatDayTitle,
+  formatWeekday,
   getCompareClass,
   getPassRateClass,
+  shiftDays,
   todayStr,
 } from '../utils';
+import CompareBadge from './CompareBadge.vue';
+import PassRateCell from './PassRateCell.vue';
 
 defineOptions({ name: 'DailyReportView' });
 
 const route = useRoute();
 const router = useRouter();
 
+const today = todayStr();
+
 // 日期横条
 const dayStats = ref<DailyStat[]>([]);
-const selectedDate = ref((route.query.date as string) || todayStr());
+const selectedDate = ref((route.query.date as string) || today);
 const loadingStats = ref(false);
 
 // 当日数据
@@ -47,30 +59,19 @@ const currentPage = ref(1);
 const pageSize = ref(20);
 
 // 当日摘要
-const dailySummary = ref<{
-  avgPassRate?: string;
-  comparePrevDay?: null | number;
-  failTotal?: number;
-  lastUpdateTime?: null | string;
-  taskCount?: number;
-  totalCases?: number;
-}>({});
+const dailySummary = ref<Partial<DailySummary>>({});
 
-/** 业务日窗口文案：[D-1 15:00 → D 15:00] */
-const rangeText = computed(() => {
-  const [y, m, d] = selectedDate.value.split('-').map(Number);
-  const start = new Date(y || 1970, (m || 1) - 1, d || 1);
-  start.setDate(start.getDate() - 1);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const startStr = `${start.getFullYear()}-${pad(start.getMonth() + 1)}-${pad(start.getDate())}`;
-  return `${startStr} 15:00 → ${selectedDate.value} 15:00`;
+/** 横条末尾的"明天"：状态点只到今天，未来日期不可选 */
+const tomorrow = computed(() => {
+  const last = dayStats.value[dayStats.value.length - 1];
+  return last?.date === today ? shiftDays(today, 1) : '';
 });
 
-function weekdayCN(date: string): string {
-  const names = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-  const [y, m, d] = date.split('-').map(Number);
-  return names[new Date(y || 1970, (m || 1) - 1, d || 1).getDay()] ?? '';
-}
+/** 摘要里的最近更新时间，和任务表一样标成"昨天 22:41" */
+const lastUpdate = computed(() => {
+  const time = dailySummary.value.lastUpdateTime;
+  return time ? formatDayLabel(time, selectedDate.value) : '';
+});
 
 async function loadStats() {
   loadingStats.value = true;
@@ -82,6 +83,9 @@ async function loadStats() {
       const last = dayStats.value[dayStats.value.length - 1];
       if (last) selectedDate.value = last.date;
     }
+  } catch (error) {
+    // 状态点拿不到不影响下面的任务表；错误提示由请求层统一弹出
+    console.error('加载日期状态点失败:', error);
   } finally {
     loadingStats.value = false;
   }
@@ -137,6 +141,13 @@ async function handleDelete(row: TestReportListItem) {
   }
 }
 
+/** 状态点：未选中的格子只画圆点，选中的格子带上失败数 */
+function dotText(day: DailyStat): string {
+  if (day.taskCount === 0) return '·';
+  if (day.date !== selectedDate.value) return '●';
+  return day.failTotal > 0 ? `● ${day.failTotal}败` : '● 全过';
+}
+
 function compareText(v: null | number | undefined): string {
   if (v === null || v === undefined) return '--';
   if (v > 0) return `↑ ${v}`;
@@ -144,13 +155,9 @@ function compareText(v: null | number | undefined): string {
   return '→ 0';
 }
 
-const compareClass = computed(() => {
-  const v = dailySummary.value.comparePrevDay;
-  if (v === null || v === undefined) return 'is-muted';
-  if (v > 0) return 'is-danger';
-  if (v < 0) return 'is-success';
-  return 'is-muted';
-});
+const compareClass = computed(() =>
+  getCompareClass(dailySummary.value.comparePrevDay ?? null),
+);
 
 onMounted(async () => {
   await loadStats();
@@ -159,8 +166,8 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="daily-view" v-loading="loadingStats">
-    <!-- 日期横条 -->
+  <div v-loading="loadingStats" class="daily-view">
+    <!-- 日期横条：最近 14 个业务日 + 禁用的明天 -->
     <div class="date-strip">
       <div
         v-for="day in dayStats"
@@ -174,59 +181,68 @@ onMounted(async () => {
         }"
         @click="handleSelectDate(day.date)"
       >
-        <div class="date-weekday">{{ weekdayCN(day.date) }}</div>
-        <div class="date-value">
-          {{ day.date === todayStr() ? '今天' : day.date.slice(5) }}
+        <div class="date-weekday">
+          {{ day.date === today ? '今天' : formatWeekday(day.date) }}
         </div>
-        <div class="date-dot">
-          {{
-            day.taskCount === 0
-              ? '—'
-              : day.failTotal > 0
-                ? `● ${day.failTotal}败`
-                : '● 全过'
-          }}
-        </div>
+        <div class="date-value">{{ day.date.slice(5) }}</div>
+        <div class="date-dot">{{ dotText(day) }}</div>
+      </div>
+      <div v-if="tomorrow" class="date-cell is-disabled">
+        <div class="date-weekday">明天</div>
+        <div class="date-value">{{ tomorrow.slice(5) }}</div>
+        <div class="date-dot">—</div>
       </div>
     </div>
 
-    <!-- 当日摘要 -->
+    <!-- 当日摘要：左边是业务日和任务数，右边是四个统计 -->
     <div class="day-summary">
-      <div class="day-summary-title">
-        {{ selectedDate === todayStr() ? '今天' : selectedDate }}
-        <span class="day-summary-range">（{{ rangeText }}）</span>
+      <div class="day-summary-main">
+        <div class="day-summary-title">
+          {{ formatDayTitle(selectedDate) }}
+          <span class="day-summary-range">
+            （{{ formatDayRange(selectedDate) }}）
+          </span>
+        </div>
+        <div class="day-summary-sub">
+          共 {{ dailySummary.taskCount ?? 0 }} 个任务执行
+          <template v-if="lastUpdate"> · 最近更新 {{ lastUpdate }}</template>
+        </div>
       </div>
       <div class="day-summary-stats">
         <div class="stat">
-          <span class="stat-label">任务执行</span>
-          <span class="stat-value">{{ dailySummary?.taskCount ?? 0 }}</span>
-        </div>
-        <div class="stat">
           <span class="stat-label">用例总数</span>
-          <span class="stat-value">{{ dailySummary?.totalCases ?? 0 }}</span>
+          <span class="stat-value">
+            {{ formatCount(dailySummary.totalCases ?? 0) }}
+          </span>
         </div>
         <div class="stat">
           <span class="stat-label">失败用例</span>
-          <span class="stat-value is-danger">{{
-            dailySummary?.failTotal ?? 0
-          }}</span>
+          <span
+            class="stat-value"
+            :class="dailySummary.failTotal ? 'is-danger' : ''"
+          >
+            {{ formatCount(dailySummary.failTotal ?? 0) }}
+          </span>
         </div>
         <div class="stat">
           <span class="stat-label">平均通过率</span>
-          <span class="stat-value is-success">{{
-            dailySummary?.avgPassRate ?? '0%'
-          }}</span>
+          <span
+            class="stat-value"
+            :class="getPassRateClass(dailySummary.avgPassRate ?? '0%')"
+          >
+            {{ dailySummary.avgPassRate ?? '0%' }}
+          </span>
         </div>
         <div class="stat">
           <span class="stat-label">较前一日</span>
-          <span class="stat-value" :class="compareClass">{{
-            compareText(dailySummary?.comparePrevDay)
-          }}</span>
+          <span class="stat-value" :class="compareClass">
+            {{ compareText(dailySummary.comparePrevDay) }}
+          </span>
         </div>
       </div>
     </div>
 
-    <!-- 当日时间线表格 -->
+    <!-- 当日时间线表格：后端按执行时间正序返回 -->
     <ElEmpty
       v-if="!loading && tableData.length === 0"
       description="该日无任务执行"
@@ -247,20 +263,7 @@ onMounted(async () => {
       />
       <ElTableColumn prop="passRate" label="通过率" min-width="150">
         <template #default="{ row }">
-          <div class="rate-cell">
-            <div class="rate-bar">
-              <div
-                class="rate-bar-inner"
-                :class="getPassRateClass(row.passRate)"
-                :style="{
-                  width: `${Math.min(100, Number.parseFloat(row.passRate) || 0)}%`,
-                }"
-              ></div>
-            </div>
-            <span :class="getPassRateClass(row.passRate)">{{
-              row.passRate
-            }}</span>
-          </div>
+          <PassRateCell :rate="row.passRate" />
         </template>
       </ElTableColumn>
       <ElTableColumn
@@ -285,9 +288,7 @@ onMounted(async () => {
         align="center"
       >
         <template #default="{ row }">
-          <span class="compare" :class="getCompareClass(row.compareChange)">
-            {{ formatCompareChange(row.compareChange) }}
-          </span>
+          <CompareBadge :change="row.compareChange" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="操作" min-width="120" align="center">
@@ -295,6 +296,7 @@ onMounted(async () => {
           <ElButton link type="primary" @click="handleViewDetail(row)">
             详情
           </ElButton>
+          <span class="action-divider"></span>
           <ElButton link type="danger" @click="handleDelete(row)">
             删除
           </ElButton>
@@ -302,7 +304,7 @@ onMounted(async () => {
       </ElTableColumn>
     </ElTable>
 
-    <div class="pagination" v-if="total > pageSize">
+    <div v-if="total > pageSize" class="pagination">
       <ElPagination
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
@@ -317,60 +319,62 @@ onMounted(async () => {
 
 <style scoped>
 .daily-view {
-  padding: 16px 20px;
+  overflow: hidden;
   background: var(--el-bg-color);
   border-radius: 10px;
   box-shadow: var(--el-box-shadow-light);
 }
 
+/* 日期横条：通栏浅底，贴着卡片两缘 */
 .date-strip {
   display: flex;
   gap: 8px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   overflow-x: auto;
   background: var(--el-fill-color-lighter);
-  border-radius: 8px;
 }
 
 .date-cell {
-  min-width: 72px;
+  min-width: 64px;
   padding: 8px 10px;
+  color: var(--el-text-color-regular);
   text-align: center;
   cursor: pointer;
-  color: var(--el-text-color-regular);
   background: transparent;
+  border: 1px solid transparent;
   border-radius: 8px;
   transition: background-color 0.2s;
 }
 
-.date-cell.is-active {
-  color: var(--el-color-white);
-  background: var(--el-color-primary);
-  box-shadow: 0 2px 6px var(--el-color-primary-light-5);
-}
-
-.date-cell.is-fail:not(.is-active) {
-  background: var(--el-color-danger-light-9);
-}
-
-.date-cell.is-fail:not(.is-active) .date-value {
-  color: var(--el-color-danger);
-}
-
-.date-cell.is-fail .date-dot {
-  color: var(--el-color-danger);
-}
-
-.date-cell.is-pass .date-dot {
-  color: var(--el-color-success);
+.date-cell:hover:not(.is-active):not(.is-disabled) {
+  background: var(--el-fill-color);
 }
 
 .date-cell.is-empty {
   color: var(--el-text-color-placeholder);
 }
 
-.date-cell.is-active .date-dot {
-  color: inherit;
+/* 有失败的业务日：红字、浅红底、红边 */
+.date-cell.is-fail:not(.is-active) {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border-color: var(--el-color-danger-light-5);
+}
+
+.date-cell.is-active {
+  color: var(--el-color-white);
+  background: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+  box-shadow: 0 2px 6px var(--el-color-primary-light-5);
+}
+
+.date-cell.is-disabled {
+  color: var(--el-text-color-placeholder);
+  cursor: not-allowed;
+}
+
+.date-cell.is-disabled .date-dot {
+  color: var(--el-border-color);
 }
 
 .date-weekday {
@@ -388,14 +392,25 @@ onMounted(async () => {
   font-size: 10px;
 }
 
+.date-cell.is-pass .date-dot {
+  color: var(--el-color-success);
+}
+
+.date-cell.is-fail .date-dot {
+  color: var(--el-color-danger);
+}
+
+.date-cell.is-active .date-dot {
+  color: inherit;
+}
+
 .day-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 12px 20px;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 4px;
-  margin-bottom: 4px;
+  padding: 12px 14px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
@@ -411,12 +426,15 @@ onMounted(async () => {
   color: var(--el-text-color-secondary);
 }
 
+.day-summary-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
 .day-summary-stats {
   display: flex;
   gap: 20px;
-}
-
-.stat {
   text-align: right;
 }
 
@@ -440,6 +458,10 @@ onMounted(async () => {
   color: var(--el-color-success);
 }
 
+.stat-value.is-warning {
+  color: var(--el-color-warning);
+}
+
 .stat-value.is-muted {
   color: var(--el-text-color-secondary);
 }
@@ -452,58 +474,19 @@ onMounted(async () => {
   border-radius: 4px;
 }
 
-.rate-cell {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.rate-bar {
-  width: 64px;
-  height: 6px;
-  overflow: hidden;
-  background: var(--el-fill-color);
-  border-radius: 99px;
-}
-
-.rate-bar-inner {
-  height: 100%;
-  border-radius: 99px;
-}
-
-.rate-bar-inner.is-success {
-  background: var(--el-color-success);
-}
-
-.rate-bar-inner.is-warning {
-  background: var(--el-color-warning);
-}
-
-.rate-cell .is-success {
-  color: var(--el-color-success);
-  font-weight: 600;
-}
-
-.rate-cell .is-warning {
-  color: var(--el-color-warning);
-  font-weight: 600;
-}
-
-.compare.is-danger {
-  color: var(--el-color-danger);
-}
-
-.compare.is-success {
-  color: var(--el-color-success);
-}
-
-.compare.is-muted {
-  color: var(--el-text-color-secondary);
+/* 操作列"详情 | 删除"中间的竖线 */
+.action-divider {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  margin: 0 8px;
+  vertical-align: middle;
+  background: var(--el-border-color);
 }
 
 .pagination {
   display: flex;
   justify-content: flex-end;
-  padding-top: 12px;
+  padding: 8px 14px;
 }
 </style>

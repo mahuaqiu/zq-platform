@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 from fastapi import Query
@@ -71,6 +72,36 @@ def test_daily_stats_endpoint_contract():
     """days 默认 14（ge/le 边界由 FastAPI 执行期校验，契约只锁定默认值）。"""
     default = inspect.signature(report_api.get_daily_stats).parameters["days"].default
     assert default.default == 14
+
+
+def test_daily_stats_endpoint_returns_items_without_envelope(monkeypatch):
+    """前端请求客户端按响应体原样读取：items 必须在顶层，包一层 code/data 日期横条就取不到数据。"""
+    async def fake_stats(db, days):
+        return [{"date": "2026-12-06", "taskCount": 1, "totalCases": 3, "failTotal": 1, "hasFail": True}]
+
+    monkeypatch.setattr(report_service.TestReportSummaryService, "get_daily_stats", fake_stats)
+
+    response = asyncio.run(report_api.get_daily_stats(days=14, db=None))
+
+    assert response.model_dump() == {
+        "items": [{"date": "2026-12-06", "taskCount": 1, "totalCases": 3, "failTotal": 1, "hasFail": True}]
+    }
+
+
+def test_case_log_endpoint_returns_log_url_without_envelope():
+    """用例日志地址同样直接返回：前端读的是 res.logUrl。"""
+
+    class _Result:
+        def scalar_one_or_none(self):
+            return SimpleNamespace(log_url="http://host/a.html")
+
+    class _Db:
+        async def execute(self, *args, **kwargs):
+            return _Result()
+
+    response = asyncio.run(report_api.get_case_log("t1", "a", db=_Db()))
+
+    assert response.model_dump() == {"logUrl": "http://host/a.html"}
 
 
 def test_get_daily_stats_flat_mode(monkeypatch):

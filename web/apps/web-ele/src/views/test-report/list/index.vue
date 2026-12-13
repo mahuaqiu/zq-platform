@@ -18,7 +18,8 @@ const activeTab = ref(route.query.tab === 'all' ? 'all' : 'daily');
 <template>
   <Page auto-content-height>
     <ElTabs v-model="activeTab" class="report-tabs">
-      <ElTabPane label="日报" name="daily">
+      <ElTabPane name="daily">
+        <template #label>📋 日报</template>
         <DailyReportView />
       </ElTabPane>
       <ElTabPane label="全部报告" name="all">

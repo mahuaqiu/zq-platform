@@ -32,6 +32,38 @@ function parseYmd(date: string): Date {
   return new Date(y, m - 1, d);
 }
 
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+/** 星期几的中文名 */
+export function formatWeekday(date: string): string {
+  return WEEKDAYS[parseYmd(date).getDay()] ?? '';
+}
+
+/** 日期加减 N 天，返回 YYYY-MM-DD */
+export function shiftDays(date: string, days: number): string {
+  const shifted = parseYmd(date);
+  shifted.setDate(shifted.getDate() + days);
+  return ymd(shifted);
+}
+
+/** 日报标题：今天 → "今天 03-29"，昨天 → "昨天 03-28"，其余 → "周六 03-27" */
+export function formatDayTitle(date: string): string {
+  const today = todayStr();
+  if (date === today) return `今天 ${date.slice(5)}`;
+  if (date === shiftDays(today, -1)) return `昨天 ${date.slice(5)}`;
+  return `${formatWeekday(date)} ${date.slice(5)}`;
+}
+
+/** 业务日窗口文案：03-28 15:00 → 03-29 15:00 */
+export function formatDayRange(date: string): string {
+  return `${shiftDays(date, -1).slice(5)} 15:00 → ${date.slice(5)} 15:00`;
+}
+
+/** 数字加千分位：1,024 */
+export function formatCount(value: number): string {
+  return value.toLocaleString('en-US');
+}
+
 /** 日报时间线标签：与业务日同日→"今天 HH:mm"，前一天→"昨天 HH:mm"，其余→"MM-DD HH:mm" */
 export function formatDayLabel(
   time: null | string,
@@ -48,17 +80,17 @@ export function formatDayLabel(
   return `${dayStr.slice(5)} ${hm(date)}`;
 }
 
-/** 同比变化文本 */
+/** 同比变化文本；没有上次执行返回 — */
 export function formatCompareChange(change: null | number): string {
-  if (change === null) return '--';
+  if (change === null) return '—';
   if (change > 0) return `↑${change}`;
   if (change < 0) return `↓${Math.abs(change)}`;
   return '→0';
 }
 
-/** 同比颜色类（EP 语义类名，样式在各组件内定义） */
+/** 同比颜色类（EP 语义类名，样式在组件内定义）；没有上次执行时不画徽标 */
 export function getCompareClass(change: null | number): string {
-  if (change === null) return 'is-muted';
+  if (change === null) return 'is-none';
   if (change > 0) return 'is-danger';
   if (change < 0) return 'is-success';
   return 'is-muted';

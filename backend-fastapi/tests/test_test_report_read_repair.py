@@ -168,6 +168,26 @@ class TestListReadRepair:
         assert items[0].total_cases == 2  # 当页的行已重算
         assert report_lock == ["t2"]  # 不在当页的 t1 没动
 
+    async def test_daily_list_orders_by_execute_time_ascending(self, report_db, report_lock, threshold, monkeypatch):
+        """日报是夜跑时间线：按执行时间正序；时间相同的按任务 ID 定序，翻页稳定。"""
+        monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", "")
+        for index, task_id in enumerate(["t2", "t1", "t3"]):
+            add_upload(report_db, task_id, 1, "c.html", upload_time=T0)
+            add_summary(report_db, task_id, last_event_time=T0, total_cases=1,
+                        execute_time=T0 + timedelta(hours=index // 2))
+        await seed(report_db)
+
+        first_page, total, _ = await report_service.TestReportSummaryService.get_list_with_filter(
+            report_db, page=1, page_size=2, task_name=None, business_date="2026-12-06"
+        )
+        second_page, _, _ = await report_service.TestReportSummaryService.get_list_with_filter(
+            report_db, page=2, page_size=2, task_name=None, business_date="2026-12-06"
+        )
+
+        assert total == 3
+        assert [item.task_project_id for item in first_page] == ["t1", "t2"]
+        assert [item.task_project_id for item in second_page] == ["t3"]
+
     async def test_daily_stats_repairs_stale_rows(self, report_db, report_lock, monkeypatch):
         """日期状态点接口在计算前修复队列尚未刷新的汇总"""
         monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", "")
@@ -205,6 +225,30 @@ class TestAggregatedReadRepair:
         assert total == 1
         assert items[0].total_cases == 2
         assert report_lock == ["t1"]
+
+    async def test_aggregated_daily_list_orders_by_execute_time_ascending(
+        self, report_db, report_lock, threshold, monkeypatch
+    ):
+        """聚合模式下日报同样按执行时间正序。"""
+        monkeypatch.setattr(
+            report_service.settings,
+            "TASK_AGGREGATION_CONFIG",
+            '{"登录模块回归测试": ["t1"], "支付模块冒烟测试": ["t2"]}',
+        )
+        for task_id, hours in [("t1", 2), ("t2", 0)]:
+            add_upload(report_db, task_id, 1, "a.html", upload_time=T0 + timedelta(hours=hours))
+            add_summary(report_db, task_id, last_event_time=T0 + timedelta(hours=hours), total_cases=1,
+                        execute_time=T0 + timedelta(hours=hours))
+        await seed(report_db)
+
+        items, _, _ = await report_service.TestReportSummaryService.get_aggregated_list(
+            report_db, page=1, page_size=20, task_name=None, business_date="2026-12-06"
+        )
+
+        assert [(item.aggregated_name, item.execute_time) for item in items] == [
+            ("支付模块冒烟测试", T0),
+            ("登录模块回归测试", T0 + timedelta(hours=2)),
+        ]
 
     async def test_summary_detail_repairs_every_row_of_the_group(self, report_db, report_lock, threshold, monkeypatch):
         monkeypatch.setattr(report_service.settings, "TASK_AGGREGATION_CONFIG", AGGREGATION_ENV)

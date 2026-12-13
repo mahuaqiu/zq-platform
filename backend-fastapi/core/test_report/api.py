@@ -27,6 +27,8 @@ from core.test_report.schema import (
     TestReportListItem,
     AggregatedReportSummaryResponse,
     DailySummaryResponse,
+    DailyStatsResponse,
+    CaseLogResponse,
     ReportListResponse,
     DetailCounts,
     DetailListResponse,
@@ -311,14 +313,18 @@ async def get_report_list(
     return response
 
 
-@router.get("/daily-stats", response_model=ResponseModel, summary="最近 N 个业务日状态点")
+@router.get("/daily-stats", response_model=DailyStatsResponse, summary="最近 N 个业务日状态点")
 async def get_daily_stats(
     days: int = Query(default=14, ge=1, le=31, description="天数（含今天业务日）"),
     db: AsyncSession = Depends(get_db)
 ):
-    """日期横条状态点数据（平铺/聚合两模式）"""
+    """日期横条状态点数据（平铺/聚合两模式）
+
+    与本路由的列表/明细一样直接返回数据：前端请求客户端按响应体原样读取，
+    包一层 code/data 会让页面取不到 items。
+    """
     stats = await TestReportSummaryService.get_daily_stats(db, days)
-    return ResponseModel(data={"items": stats})
+    return DailyStatsResponse(items=stats)
 
 
 @router.get("/summary/{task_id}", response_model=TestReportSummaryResponse, summary="获取报告汇总")
@@ -394,7 +400,7 @@ async def get_report_detail(
     )
 
 
-@router.get("/log/{task_id}/{case_name}", response_model=ResponseModel, summary="获取用例完整日志")
+@router.get("/log/{task_id}/{case_name}", response_model=CaseLogResponse, summary="获取用例完整日志")
 async def get_case_log(
     task_id: str,
     case_name: str,
@@ -415,7 +421,8 @@ async def get_case_log(
     if not detail:
         raise HTTPException(status_code=404, detail="用例记录不存在")
 
-    return ResponseModel(data={"logUrl": detail.log_url})
+    # 直接返回数据而不是包 code/data，原因同 /daily-stats
+    return CaseLogResponse(logUrl=detail.log_url)
 
 
 # ==================== 删除接口 ====================

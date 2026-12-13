@@ -4,6 +4,7 @@ import type { TestReportListItem } from '#/api/core/test-report';
 import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
+import { Search } from '@element-plus/icons-vue';
 import {
   ElButton,
   ElInput,
@@ -17,12 +18,9 @@ import {
 
 import { deleteReportApi, getReportListApi } from '#/api/core/test-report';
 
-import {
-  formatCompareChange,
-  formatExecuteTime,
-  getCompareClass,
-  getPassRateClass,
-} from '../utils';
+import { formatExecuteTime } from '../utils';
+import CompareBadge from './CompareBadge.vue';
+import PassRateCell from './PassRateCell.vue';
 
 defineOptions({ name: 'AllReportsView' });
 
@@ -98,17 +96,19 @@ onMounted(() => {
 
 <template>
   <div class="all-reports">
+    <!-- 搜索合并成单行 -->
     <div class="toolbar">
       <ElInput
         v-model="searchTaskName"
-        placeholder="搜索任务名称"
+        placeholder="搜索任务名称…"
         clearable
         class="toolbar-input"
+        :prefix-icon="Search"
         @keyup.enter="handleSearch"
       />
       <ElButton type="primary" @click="handleSearch">查询</ElButton>
       <ElButton @click="handleReset">重置</ElButton>
-      <span class="toolbar-total">共 {{ total }} 份报告</span>
+      <span class="toolbar-total">共 {{ total }} 份报告 · 覆盖全部历史</span>
     </div>
 
     <ElTable :data="tableData" v-loading="loading" class="report-table">
@@ -125,20 +125,7 @@ onMounted(() => {
       </ElTableColumn>
       <ElTableColumn prop="passRate" label="通过率" min-width="150">
         <template #default="{ row }">
-          <div class="rate-cell">
-            <div class="rate-bar">
-              <div
-                class="rate-bar-inner"
-                :class="getPassRateClass(row.passRate)"
-                :style="{
-                  width: `${Math.min(100, Number.parseFloat(row.passRate) || 0)}%`,
-                }"
-              ></div>
-            </div>
-            <span :class="getPassRateClass(row.passRate)">{{
-              row.passRate
-            }}</span>
-          </div>
+          <PassRateCell :rate="row.passRate" />
         </template>
       </ElTableColumn>
       <ElTableColumn
@@ -163,9 +150,7 @@ onMounted(() => {
         align="center"
       >
         <template #default="{ row }">
-          <span class="compare" :class="getCompareClass(row.compareChange)">
-            {{ formatCompareChange(row.compareChange) }}
-          </span>
+          <CompareBadge :change="row.compareChange" />
         </template>
       </ElTableColumn>
       <ElTableColumn label="操作" min-width="120" align="center">
@@ -173,6 +158,7 @@ onMounted(() => {
           <ElButton link type="primary" @click="handleViewDetail(row)">
             详情
           </ElButton>
+          <span class="action-divider"></span>
           <ElButton link type="danger" @click="handleDelete(row)">
             删除
           </ElButton>
@@ -196,7 +182,7 @@ onMounted(() => {
 
 <style scoped>
 .all-reports {
-  padding: 16px 20px;
+  overflow: hidden;
   background: var(--el-bg-color);
   border-radius: 10px;
   box-shadow: var(--el-box-shadow-light);
@@ -206,7 +192,8 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   align-items: center;
-  padding-bottom: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .toolbar-input {
@@ -215,66 +202,23 @@ onMounted(() => {
 
 .toolbar-total {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--el-text-color-secondary);
 }
 
-.report-table {
-  --el-table-border-color: var(--el-border-color-lighter);
-}
-
-.rate-cell {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.rate-bar {
-  width: 64px;
-  height: 6px;
-  overflow: hidden;
-  background: var(--el-fill-color);
-  border-radius: 99px;
-}
-
-.rate-bar-inner {
-  height: 100%;
-  border-radius: 99px;
-}
-
-.rate-bar-inner.is-success {
-  background: var(--el-color-success);
-}
-
-.rate-bar-inner.is-warning {
-  background: var(--el-color-warning);
-}
-
-.rate-cell .is-success {
-  color: var(--el-color-success);
-  font-weight: 600;
-}
-
-.rate-cell .is-warning {
-  color: var(--el-color-warning);
-  font-weight: 600;
-}
-
-.compare.is-danger {
-  color: var(--el-color-danger);
-}
-
-.compare.is-success {
-  color: var(--el-color-success);
-}
-
-.compare.is-muted {
-  color: var(--el-text-color-secondary);
+/* 操作列"详情 | 删除"中间的竖线 */
+.action-divider {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  margin: 0 8px;
+  vertical-align: middle;
+  background: var(--el-border-color);
 }
 
 .pagination {
   display: flex;
   justify-content: flex-end;
-  padding-top: 12px;
+  padding: 8px 14px;
 }
 </style>

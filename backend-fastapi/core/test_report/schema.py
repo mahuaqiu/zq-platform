@@ -153,6 +153,16 @@ class DailyStatItem(BaseModel):
     hasFail: bool = False
 
 
+class DailyStatsResponse(BaseModel):
+    """日期横条状态点响应"""
+    items: List[DailyStatItem] = []
+
+
+class CaseLogResponse(BaseModel):
+    """用例完整日志地址"""
+    logUrl: Optional[str] = None
+
+
 class DetailCounts(BaseModel):
     """明细分类计数"""
     all: int = 0

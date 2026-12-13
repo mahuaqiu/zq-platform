@@ -6,7 +6,7 @@
 from typing import List, Optional, Tuple, List as TypingList
 from datetime import datetime, timedelta
 
-from sqlalchemy import select, func, desc
+from sqlalchemy import select, func, desc, asc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.base_service import BaseService
@@ -166,8 +166,12 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
                 "lastUpdateTime": s.last_time.isoformat() if s.last_time else None,
             }
 
-        # 按执行时间倒序
-        query = query.order_by(desc(TestReportSummary.execute_time))
+        # 日报按执行时间正序（夜跑时间线），其余倒序；时间相同的按任务 ID 定序，翻页稳定
+        time_col, id_col = TestReportSummary.execute_time, TestReportSummary.task_project_id
+        if business_date:
+            query = query.order_by(asc(time_col), asc(id_col))
+        else:
+            query = query.order_by(desc(time_col), desc(id_col))
 
         # 获取总数
         count_query = select(func.count()).select_from(query.subquery())
@@ -311,7 +315,11 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
             prev_fail_total = sum(r.fail_total for r in prev_rows) if prev_rows else None
             daily_summary = compute_daily_summary(current_rows, prev_fail_total)
 
-        aggregated_items.sort(key=lambda x: x.execute_time or datetime.min, reverse=True)
+        # 日报按执行时间正序（夜跑时间线），其余倒序；时间相同的按聚合名定序，翻页稳定
+        aggregated_items.sort(
+            key=lambda x: (x.execute_time or datetime.min, x.aggregated_name),
+            reverse=not business_date,
+        )
         total = len(aggregated_items)
         start = (page - 1) * page_size
         return aggregated_items[start:start + page_size], total, daily_summary
