@@ -78,6 +78,7 @@ const {
   resetActivityTime,
   attachVideoEl,
   sendInput,
+  syncFrameSize,
 } = useWebSocket();
 
 // ScreenDisplay 组件实例引用：用于取出内部暴露的 <video> 元素并绑定给 MSE 解码器。
@@ -304,6 +305,16 @@ const deviceResolution = computed(() => {
     }
   }
   return '';
+});
+
+// 移动端屏幕卡片的宽高比跟画面走：设备转横屏后卡片自动变宽变扁（见 .mobile-screen）。
+// 还没有画面尺寸时沿用原来的竖版卡片 380×720。
+const DEFAULT_MOBILE_SCREEN_ASPECT = 380 / 720;
+const mobileScreenStyle = computed(() => {
+  const { width, height } = screenSize.value;
+  const aspect =
+    width > 0 && height > 0 ? width / height : DEFAULT_MOBILE_SCREEN_ASPECT;
+  return { '--screen-aspect': aspect.toFixed(4) };
 });
 
 // 设备型号显示：根据设备类型生成默认名称
@@ -755,6 +766,10 @@ function handleNativeKeyDown(event: KeyboardEvent) {
   event.stopPropagation();
   resetActivityTime();
 
+  // 空格是按键不是文本：Windows、WEB 发 press(space)，等于真实敲一下空格键（输入法选词、
+  // 焦点不在输入框时都有效，也不经过剪贴板）。鸿蒙 PC 仍走文本输入，鸿蒙的 input_text 是专门调过的。
+  const spaceAsKey = event.key === ' ' && !isHarmonyPc.value;
+
   if (
     isWindowsDevice.value &&
     !ctrlPressed &&
@@ -773,7 +788,8 @@ function handleNativeKeyDown(event: KeyboardEvent) {
     event.key.length === 1 &&
     !ctrlPressed &&
     !altPressed &&
-    !metaPressed
+    !metaPressed &&
+    !spaceAsKey
   ) {
     appendKeyboardText(event.key);
     return;
@@ -1038,7 +1054,7 @@ onUnmounted(() => {
       <!-- 移动端布局：左侧屏幕 + 右侧面板 -->
       <template v-if="isMobile">
         <div class="mobile-layout">
-          <div class="mobile-screen">
+          <div class="mobile-screen" :style="mobileScreenStyle">
             <ScreenDisplay
               ref="mobileScreen"
               :screenshot-url="displayedScreenshotUrl"
@@ -1059,6 +1075,7 @@ onUnmounted(() => {
               @pointerleave="handleScreenPointerLeave"
               @wheel="handleScreenWheel"
               @contextmenu="handleScreenContextMenu"
+              @frame-resize="syncFrameSize"
             />
           </div>
           <div class="mobile-right">
@@ -1168,12 +1185,14 @@ onUnmounted(() => {
   padding-top: 16px;
 }
 
+/* 屏幕卡片的宽高比跟画面走（--screen-aspect 见 mobileScreenStyle）：竖屏保持 380px 宽，
+   设备转横屏后自动变宽变扁，最宽到右侧面板（400px）和间距（24px）旁边 */
 .mobile-screen {
   position: relative;
-  flex-shrink: 0;
-  width: 380px;
-  height: 100%;
-  max-height: 720px;
+  flex: 0 0 auto;
+  width: clamp(380px, calc(720px * var(--screen-aspect)), calc(100% - 424px));
+  max-height: min(100%, 720px);
+  aspect-ratio: var(--screen-aspect);
   overflow: hidden;
 }
 

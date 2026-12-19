@@ -1,3 +1,5 @@
+import type { ScreenSize } from './types';
+
 /**
  * 将屏幕展示区的鼠标坐标转换为设备实际坐标
  *
@@ -230,4 +232,29 @@ export function buildWebSocketUrl(
 
   // 移动端/鸿蒙使用 UDID 和 codec（鸿蒙 PC 视作单屏，不传 monitor）
   return `ws://${host}:${port}/ws/screen/${platform}/${udid}?codec=${codec}`;
+}
+
+/**
+ * 画面源尺寸变化（首帧、设备转屏）后，坐标基准（设备分辨率）应该变成多少
+ *
+ * - 没有 meta 时坐标基准就是画面尺寸。
+ * - 有 meta 时基准必须是 meta 里的真机分辨率（推流可能降采样），但它只说明开流时的方向，
+ *   Worker 转屏后不会重发：画面方向和基准方向不一致时把宽高对调，否则转屏后点击仍按竖屏换算。
+ */
+export function resolveScreenSize(
+  current: ScreenSize,
+  frame: ScreenSize,
+  hasMeta: boolean,
+): ScreenSize {
+  if (frame.width <= 0 || frame.height <= 0) return current;
+  if (!hasMeta) {
+    // JPEG 模式每帧都会上报：尺寸没变就原样返回，别让依赖它的地方每帧重算
+    return current.width === frame.width && current.height === frame.height
+      ? current
+      : { width: frame.width, height: frame.height };
+  }
+  const frameIsLandscape = frame.width > frame.height;
+  const currentIsLandscape = current.width > current.height;
+  if (frameIsLandscape === currentIsLandscape) return current;
+  return { width: current.height, height: current.width };
 }

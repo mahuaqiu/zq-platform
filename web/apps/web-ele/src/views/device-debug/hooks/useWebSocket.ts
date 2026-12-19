@@ -9,7 +9,7 @@ import { onUnmounted, ref, shallowRef } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
-import { buildWebSocketUrl } from '../utils';
+import { buildWebSocketUrl, resolveScreenSize } from '../utils';
 import { detectFrameType, FrameType } from '../utils/stream';
 import { useMJPEGRenderer } from './useMJPEGRenderer';
 import { useMseDecoder } from './useMseDecoder';
@@ -140,6 +140,15 @@ export function useWebSocket() {
     if (videoMode.value) {
       mseDecoder.init();
     }
+  }
+
+  /**
+   * 画面源尺寸变化（首帧、设备转屏）后校正坐标基准，由 ScreenDisplay 在 video resize / img load 时调用。
+   * 规则见 utils.resolveScreenSize。
+   */
+  function syncFrameSize(frame: ScreenSize): void {
+    const next = resolveScreenSize(screenSize.value, frame, hasMeta);
+    if (next !== screenSize.value) screenSize.value = next;
   }
 
   // MJPEG 渲染器
@@ -668,6 +677,7 @@ export function useWebSocket() {
     reconnect,
     resetActivityTime,
     attachVideoEl,
+    syncFrameSize,
     sendInput,
   };
 }

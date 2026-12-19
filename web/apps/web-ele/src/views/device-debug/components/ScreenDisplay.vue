@@ -36,6 +36,9 @@ interface Emits {
   (e: 'pointerleave'): void;
   (e: 'wheel', event: WheelEvent): void;
   (e: 'contextmenu', event: MouseEvent): void;
+  /** 画面源尺寸（video 取 videoWidth/videoHeight，img 取 naturalWidth/naturalHeight）：
+   *  首帧和设备转屏后都会上报，父组件据此校正坐标基准 */
+  (e: 'frameResize', size: ScreenSize): void;
 }
 
 const props = defineProps<Props>();
@@ -47,8 +50,27 @@ let resizeObserver: null | ResizeObserver = null;
 // MSE 方案渲染的 <video> 元素。
 // MSE 解码器（useMseDecoder）需要绑定此元素，由父组件通过 ref 拿到后传入 useWebSocket.attachVideoEl。
 const videoRef = ref<HTMLVideoElement | null>(null);
+// JPEG/MJPEG 方案渲染的 <img> 元素
+const imgRef = ref<HTMLImageElement | null>(null);
 
 defineExpose({ videoRef });
+
+function emitVideoFrameSize() {
+  const el = videoRef.value;
+  if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+    emit('frameResize', { width: el.videoWidth, height: el.videoHeight });
+  }
+}
+
+function emitImageFrameSize() {
+  const el = imgRef.value;
+  if (el && el.naturalWidth > 0 && el.naturalHeight > 0) {
+    emit('frameResize', {
+      width: el.naturalWidth,
+      height: el.naturalHeight,
+    });
+  }
+}
 
 function handlePointerDown(event: PointerEvent) {
   // 阻止图片/视频默认拖拽与文本选择
@@ -154,7 +176,8 @@ onUnmounted(() => {
         :class="{ 'cursor-crosshair': props.isInScreen }"
         @contextmenu="handleContextMenu"
       >
-        <!-- H264 (MSE) 模式：渲染 <video>。Pointer Events 统一鼠标/触摸输入 -->
+        <!-- H264 (MSE) 模式：渲染 <video>。Pointer Events 统一鼠标/触摸输入。
+             resize 在视频源尺寸变化（设备转屏）时触发 -->
         <video
           v-if="props.videoMode"
           ref="videoRef"
@@ -162,6 +185,8 @@ onUnmounted(() => {
           autoplay
           muted
           playsinline
+          @loadedmetadata="emitVideoFrameSize"
+          @resize="emitVideoFrameSize"
           @pointerdown="handlePointerDown"
           @pointermove="handlePointerMove"
           @pointerup="handlePointerUp"
@@ -173,9 +198,11 @@ onUnmounted(() => {
         <!-- JPEG/MJPEG 模式：渲染 <img> -->
         <img
           v-else-if="screenshotUrl"
+          ref="imgRef"
           :src="screenshotUrl"
           class="screen-img"
           draggable="false"
+          @load="emitImageFrameSize"
           @pointerdown="handlePointerDown"
           @pointermove="handlePointerMove"
           @pointerup="handlePointerUp"
