@@ -68,3 +68,6 @@ alembic/versions/*.pyc
 # OS
 .DS_Store
 Thumbs.db
+
+# Script backups (contain credentials)
+scripts/backups/

@@ -52,7 +52,8 @@ zq-platform/
 │   │   ├── loaddata.py     # 数据导入
 │   │   ├── init_all_menus.py  # 统一菜单初始化（清空并重建所有菜单）
 │   │   ├── init_performance_monitor_menus.py  # 性能监控菜单初始化
-│   │   └── init_scheduler_jobs.py   # 初始化定时任务数据
+│   │   ├── init_scheduler_jobs.py   # 初始化定时任务数据
+│   │   └── merge_extra_message.py  # 合并设备扩展信息中相同的标签配置
 │   ├── alembic/            # 数据库迁移
 │   ├── env/                # 环境配置
 │   ├── requirements.txt    # Python 依赖
@@ -313,6 +314,21 @@ docker-compose restart backend
 # 2. 查看重启日志
 docker-compose logs -f backend
 ```
+
+#### 设备扩展信息合并（升级到支持「多标签共用配置」的版本后，每个环境执行一次）
+
+多个标签使用同一份账号配置时，扩展信息的 key 可以写成逗号分隔的多个标签
+（如 `"windows_a,windows_b,windows_c": {...}`），不必每个标签重复存一份。历史数据用脚本合并：
+
+```bash
+cd backend-fastapi
+python scripts/merge_extra_message.py          # 预览，不写库
+python scripts/merge_extra_message.py --apply  # 执行合并，写库前自动备份到 scripts/backups/
+python scripts/merge_extra_message.py --restore scripts/backups/xxx.json   # 需要时按备份恢复
+```
+
+- 脚本幂等，只合并内容完全相同的标签配置；同一标签存在不同配置的设备会跳过并提示，需人工处理
+- **先重启后端加载新代码，再执行合并**：旧版后端读不懂合并后的多标签 key
 
 #### 前端更新（构建产物外挂，无需重新构建镜像）
 

@@ -49,13 +49,18 @@ import LogDialogV2 from './LogDialogV2.vue';
 import {
   buildEnableBlockMessage,
   buildExtraMessageGroups,
+  buildTagConflictMessage,
+  findTagConfigConflicts,
   formatExtraMessage,
   getMissingExtraMessageTags,
   getStatusClass,
   getStatusText,
+  getTagConfigEntries,
+  mergeExtraMessage,
   parseExtraMessage,
 } from './modules/common';
 import DeviceTypeLabel from './modules/DeviceTypeLabel.vue';
+import MarkTags from './modules/MarkTags.vue';
 import { useNamespaceStore } from './store';
 import { DEVICE_TYPE_OPTIONS, supportsWorkerLog } from './types';
 
@@ -107,6 +112,70 @@ const formData = ref({
 
 // JSON 格式错误提示
 const jsonError = ref('');
+
+// 编辑弹窗：默认接近全屏，方便编辑多份标签配置；可切换全屏
+const editFullscreen = ref(false);
+const extraEditorRef = ref<InstanceType<typeof CodeEditor>>();
+
+// 编辑中的扩展信息：JSON 暂时不合法时为 null，此时不判断标签的配置覆盖
+const parsedExtra = computed(() =>
+  parseExtraMessage(formData.value.extra_message_raw),
+);
+
+// 标签配置概况：几份配置、覆盖几个标签
+const extraSummary = computed(() => {
+  const parsed = parsedExtra.value;
+  if (!parsed) return '';
+  const entries = getTagConfigEntries(parsed);
+  if (entries.length === 0) return '暂无标签配置';
+  const tagCount = new Set(entries.flatMap((entry) => entry.tags)).size;
+  return `共 ${entries.length} 份配置，覆盖 ${tagCount} 个标签`;
+});
+
+// 「合并相同配置」的预览结果，merged 为 null 表示当前没有可合并的内容
+const extraMerge = computed(() =>
+  parsedExtra.value ? mergeExtraMessage(parsedExtra.value) : null,
+);
+
+// 同时出现在多个配置 key 里的标签：后端保存接口会拒绝，这里提前提示并拦住提交
+const extraConflicts = computed(() =>
+  findTagConfigConflicts(parsedExtra.value),
+);
+
+const extraConflictMessage = computed(() =>
+  extraConflicts.value.length > 0
+    ? buildTagConflictMessage(extraConflicts.value)
+    : '',
+);
+
+const conflictTagNames = computed(() =>
+  extraConflicts.value.map((conflict) => conflict.tag),
+);
+
+// 把内容相同的标签配置并成一组（key 为逗号分隔的标签），与后端合并脚本规则一致
+function handleMergeExtra() {
+  if (!extraMerge.value) {
+    jsonError.value = 'JSON 格式不正确，请检查格式';
+    return;
+  }
+  const { conflicts, merged, mergedGroups } = extraMerge.value;
+  if (conflicts.length > 0) {
+    ElMessage.warning(
+      `标签 ${conflicts.join('、')} 存在不同的配置，无法自动合并，请先处理`,
+    );
+    return;
+  }
+  if (!merged) {
+    ElMessage.info('没有内容相同的标签配置需要合并');
+    return;
+  }
+  formData.value.extra_message_raw = JSON.stringify(merged, null, 2);
+  ElMessage.success(`已合并 ${mergedGroups.length} 组相同配置`);
+}
+
+function handleFormatExtra() {
+  extraEditorRef.value?.format();
+}
 
 // 日志弹窗
 const logDialogVisible = ref(false);
@@ -260,6 +329,7 @@ function handleEdit(row: EnvMachine) {
     device_type: row.device_type || '', // 保存设备类型
   };
   jsonError.value = '';
+  editFullscreen.value = false;
   dialogVisible.value = true;
 }
 
@@ -575,6 +645,24 @@ function extraGroupsOf(row: EnvMachine): ExtraMessageGroup[] {
   return extraGroupsMap.value.get(row.id) ?? [];
 }
 
+// 扩展信息提示框：按触发单元格上下的可用空间决定弹出方向和最大高度。
+// 提示内容较高时上下都放不下，popper 自带的翻转不生效，会顶出视口上沿看不到前面的内容。
+const extraTip = ref({
+  placement: 'top-start' as 'bottom-start' | 'top-start',
+  style: {} as Record<string, string>,
+});
+
+function prepareExtraTip(event: MouseEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  const above = rect.top - 16;
+  const below = window.innerHeight - rect.bottom - 16;
+  extraTip.value = {
+    placement: above >= below ? 'top-start' : 'bottom-start',
+    // 扣掉提示框自身的内边距和箭头
+    style: { maxHeight: `${Math.max(Math.max(above, below) - 40, 120)}px` },
+  };
+}
+
 // 获取选中的设备列表
 function getSelectedMachines(): EnvMachine[] {
   return [...selectedMachinesMap.value.values()];
@@ -652,6 +740,12 @@ async function handleSubmit() {
   const extraMessage = validateJson();
   if (extraMessage === null) {
     ElMessage.warning('扩展信息 JSON 格式不正确，请修正后再保存');
+    return;
+  }
+
+  // 同一个标签只能出现在一个配置 key 里（如 "a,b" 和 "b" 各一份）
+  if (extraConflicts.value.length > 0) {
+    ElMessage.warning(extraConflictMessage.value);
     return;
   }
 
@@ -914,14 +1008,11 @@ onMounted(async () => {
               {{ row.device_version || '-' }}
             </template>
           </ElTableColumn>
-          <ElTableColumn
-            prop="mark"
-            label="标签"
-            min-width="80"
-            show-overflow-tooltip
-          >
+          <!-- 标签：每个标签一张彩色卡片，超过 4 张时展示 3 张 + 「+N」，固定两行；列宽要放得下一行两张卡片 -->
+          <ElTableColumn prop="mark" label="标签" min-width="250">
             <template #default="{ row }">
-              {{ row.mark || '-' }}
+              <MarkTags v-if="row.mark" :mark="row.mark" />
+              <span v-else class="env-dash">-</span>
             </template>
           </ElTableColumn>
           <ElTableColumn
@@ -970,23 +1061,36 @@ onMounted(async () => {
           </ElTableColumn>
           <ElTableColumn prop="extra_message" label="扩展信息" min-width="150">
             <template #default="{ row }">
-              <!-- 单元格照旧单行省略；悬浮提示改为按组展示字段 -->
+              <!-- 单元格照旧单行省略；悬浮提示按组展示字段，弹出方向和高度在悬浮时按可用空间计算 -->
               <ElTooltip
-                placement="top-start"
+                :placement="extraTip.placement"
                 effect="light"
                 :show-after="200"
                 :disabled="extraGroupsOf(row).length === 0"
                 popper-class="env-extra-tip"
               >
                 <template #content>
-                  <div class="env-extra-groups">
+                  <!-- 内容区按可用空间限高，超出后内部滚动，保证提示框不顶出视口 -->
+                  <div class="env-extra-groups" :style="extraTip.style">
                     <div
                       v-for="group in extraGroupsOf(row)"
                       :key="group.title ?? ''"
                       class="env-extra-group"
                     >
+                      <!-- 分组标题是 key 里的标签卡片；多个标签共用一份配置时给出提示 -->
                       <div v-if="group.title" class="env-extra-group-title">
-                        {{ group.title }}
+                        <MarkTags
+                          v-if="group.tags.length > 0"
+                          :mark="group.title"
+                          :max="0"
+                        />
+                        <template v-else>{{ group.title }}</template>
+                        <span
+                          v-if="group.tags.length > 1"
+                          class="env-extra-shared"
+                        >
+                          {{ group.tags.length }} 个标签共用
+                        </span>
                       </div>
                       <template v-for="field in group.fields" :key="field.key">
                         <span class="env-extra-key">{{ field.key }}</span>
@@ -995,7 +1099,11 @@ onMounted(async () => {
                     </div>
                   </div>
                 </template>
-                <span v-if="row.extra_message" class="env-extra-cell">
+                <span
+                  v-if="row.extra_message"
+                  class="env-extra-cell"
+                  @mouseenter="prepareExtraTip"
+                >
                   {{ formatExtraMessage(row.extra_message) }}
                 </span>
                 <span v-else class="env-dash">-</span>
@@ -1007,7 +1115,13 @@ onMounted(async () => {
               <span class="nowrap">{{ row.version || '-' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="operation" label="操作" min-width="150">
+          <!-- 操作列固定在右侧：窗口较窄时表格横向溢出，行操作始终可见 -->
+          <ElTableColumn
+            prop="operation"
+            label="操作"
+            min-width="150"
+            fixed="right"
+          >
             <template #default="{ row }">
               <span class="nowrap">
                 <a
@@ -1069,67 +1183,124 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- 编辑弹窗 -->
+    <!-- 编辑弹窗：左栏基本信息，右栏扩展信息编辑器占满剩余高度（别的环境一台设备可能有好几份标签配置） -->
     <ElDialog
       v-model="dialogVisible"
       title="编辑设备"
-      width="500px"
+      width="min(1100px, 94vw)"
+      top="4vh"
+      :fullscreen="editFullscreen"
       :close-on-click-modal="false"
     >
-      <ElForm label-width="80px">
-        <ElFormItem label="IP地址">
-          <ElInput v-model="formData.ip" placeholder="请输入IP地址" />
-        </ElFormItem>
+      <div class="env-edit-layout" :class="{ 'is-fullscreen': editFullscreen }">
+        <ElForm class="env-edit-form" label-width="80px">
+          <ElFormItem label="IP地址">
+            <ElInput v-model="formData.ip" placeholder="请输入IP地址" />
+          </ElFormItem>
 
-        <ElFormItem label="SN">
-          <ElInput
-            v-model="formData.device_sn"
-            placeholder="请输入设备SN号（可选）"
-          />
-        </ElFormItem>
+          <ElFormItem label="SN">
+            <ElInput
+              v-model="formData.device_sn"
+              placeholder="请输入设备SN号（可选）"
+            />
+          </ElFormItem>
 
-        <ElFormItem label="标签">
-          <ElInput
-            v-model="formData.mark"
-            placeholder="请输入标签，多个用逗号分隔"
-          />
-        </ElFormItem>
+          <ElFormItem label="标签">
+            <ElInput
+              v-model="formData.mark"
+              placeholder="请输入标签，多个用逗号分隔"
+            />
+            <!-- 已输入的标签按卡片展示；灰色虚线的是扩展信息里还没有对应配置的标签，红色的是出现在多个配置里的标签 -->
+            <MarkTags
+              v-if="formData.mark"
+              class="env-edit-tags"
+              :mark="formData.mark"
+              :max="0"
+              :extra-message="parsedExtra ?? undefined"
+              :conflict-tags="conflictTagNames"
+            />
+          </ElFormItem>
 
-        <!-- 是否启用（Linux 设备不支持启用功能，隐藏该选项） -->
-        <ElFormItem v-if="formData.device_type !== 'linux'" label="是否启用">
-          <ElSelect v-model="formData.available" style="width: 100%">
-            <ElOption label="是" :value="true" />
-            <ElOption label="否" :value="false" />
-          </ElSelect>
-        </ElFormItem>
-        <!-- Linux 设备提示 -->
-        <ElFormItem v-if="formData.device_type === 'linux'" label="是否启用">
-          <span style="font-size: 12px; color: #999"
-            >Linux 设备不支持启用功能（自动采集系统级性能数据）</span
-          >
-        </ElFormItem>
+          <!-- 是否启用（Linux 设备不支持启用功能，隐藏该选项） -->
+          <ElFormItem v-if="formData.device_type !== 'linux'" label="是否启用">
+            <ElSelect v-model="formData.available" style="width: 100%">
+              <ElOption label="是" :value="true" />
+              <ElOption label="否" :value="false" />
+            </ElSelect>
+          </ElFormItem>
+          <!-- Linux 设备提示 -->
+          <ElFormItem v-if="formData.device_type === 'linux'" label="是否启用">
+            <span style="font-size: 12px; color: #999">
+              Linux 设备不支持启用功能（自动采集系统级性能数据）
+            </span>
+          </ElFormItem>
 
-        <ElFormItem label="扩展信息">
-          <CodeEditor
-            v-model="formData.extra_message_raw"
-            language="json"
-            :height="300"
-            placeholder="JSON格式，按标签存储账号信息"
-            :line-wrapping="true"
-            :line-numbers="false"
-          />
+          <ElFormItem label="备注">
+            <ElInput
+              v-model="formData.note"
+              type="textarea"
+              :rows="3"
+              placeholder="请输入备注信息"
+            />
+          </ElFormItem>
+        </ElForm>
+
+        <div class="env-edit-extra">
+          <div class="env-edit-extra-header">
+            <span class="env-edit-extra-title">扩展信息</span>
+            <span v-if="extraSummary" class="env-edit-extra-count">
+              {{ extraSummary }}
+            </span>
+            <span class="env-edit-extra-actions">
+              <ElButton
+                link
+                type="primary"
+                size="small"
+                :disabled="!extraMerge?.merged"
+                @click="handleMergeExtra"
+              >
+                合并相同配置
+              </ElButton>
+              <ElButton
+                link
+                type="primary"
+                size="small"
+                @click="handleFormatExtra"
+              >
+                格式化
+              </ElButton>
+              <ElButton
+                link
+                type="primary"
+                size="small"
+                @click="editFullscreen = !editFullscreen"
+              >
+                {{ editFullscreen ? '退出全屏' : '全屏' }}
+              </ElButton>
+            </span>
+          </div>
+          <div class="env-edit-editor">
+            <CodeEditor
+              ref="extraEditorRef"
+              v-model="formData.extra_message_raw"
+              language="json"
+              height="auto"
+              placeholder="JSON 格式，按标签存储账号信息"
+              :line-wrapping="true"
+              :line-numbers="false"
+            />
+          </div>
+          <div class="env-edit-extra-help">
+            多个标签使用同一份配置时，key 可以写成逗号分隔的多个标签（如
+            "windows_a,windows_b,windows_c"）；「合并相同配置」会把内容相同的标签自动并成一组。
+            同一个标签只能写在一个 key 里。
+          </div>
+          <div v-if="extraConflictMessage" class="json-error">
+            {{ extraConflictMessage }}
+          </div>
           <div v-if="jsonError" class="json-error">{{ jsonError }}</div>
-        </ElFormItem>
-
-        <ElFormItem label="备注">
-          <ElInput
-            v-model="formData.note"
-            type="textarea"
-            :rows="1"
-            placeholder="请输入备注信息"
-          />
-        </ElFormItem>
-      </ElForm>
+        </div>
+      </div>
 
       <template #footer>
         <ElButton @click="dialogVisible = false">取消</ElButton>
@@ -1384,6 +1555,79 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+/* 编辑弹窗：左栏基本信息，右栏扩展信息编辑器占满剩余高度 */
+.env-edit-layout {
+  display: flex;
+  gap: 24px;
+  height: calc(92vh - 170px);
+  min-height: 420px;
+}
+
+.env-edit-layout.is-fullscreen {
+  height: calc(100vh - 170px);
+}
+
+.env-edit-form {
+  flex: none;
+  width: 340px;
+  overflow: auto;
+}
+
+.env-edit-tags {
+  flex-basis: 100%;
+}
+
+.env-edit-extra {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.env-edit-extra-header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.env-edit-extra-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: #333;
+}
+
+.env-edit-extra-count {
+  font-size: 12px;
+  color: #999;
+}
+
+.env-edit-extra-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.env-edit-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.env-edit-editor :deep(.code-editor) {
+  flex: 1;
+  min-height: 200px;
+}
+
+.env-edit-extra-help {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #999;
+}
+
 /* 导入弹窗 */
 .import-dialog-content {
   padding: 0 16px;
@@ -1469,7 +1713,7 @@ onMounted(async () => {
 }
 
 .el-popper.env-extra-tip .env-extra-groups {
-  max-height: 50vh;
+  max-height: 50vh; /* 悬浮时会按视口可用空间改成具体像素，这里只是兜底 */
   overflow: auto;
 }
 
@@ -1486,11 +1730,22 @@ onMounted(async () => {
   border-top: 1px dashed #e8e8e8;
 }
 
+/* 分组标题：key 里的标签卡片 + 「N 个标签共用」说明 */
 .el-popper.env-extra-tip .env-extra-group-title {
+  display: flex;
+  flex-wrap: wrap;
   grid-column: 1 / -1;
+  gap: 4px 8px;
+  align-items: center;
   margin-bottom: 2px;
   font-weight: 600;
   color: #1890ff;
+}
+
+.el-popper.env-extra-tip .env-extra-shared {
+  font-size: 12px;
+  font-weight: 400;
+  color: #8c8c8c;
 }
 
 .el-popper.env-extra-tip .env-extra-key {

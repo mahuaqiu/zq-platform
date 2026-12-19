@@ -16,6 +16,7 @@ import openpyxl
 from openpyxl.styles import Font, Alignment
 from pydantic import BaseModel
 from sqlalchemy import Text, case, cast, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from datetime import datetime
@@ -26,6 +27,11 @@ from app.base_service import BaseService
 from app.config import get_settings
 from core.env_machine.model import EnvMachine
 from core.env_machine.lock_manager import EnvLockManager
+from core.env_machine.extra_message import (
+    first_tag_config_error,
+    tag_config_error,
+    tag_overlap_error,
+)
 from core.env_machine.pool_manager import EnvPoolManager
 from core.env_machine.schema import EnvRegisterRequest, EnvSuccessResponse
 
@@ -224,6 +230,11 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         except json.JSONDecodeError:
             return None, "扩展信息JSON格式错误"
 
+        # 同一个标签只能出现在一个配置 key 里（与编辑保存时的校验一致）
+        overlap_error = tag_overlap_error(extra_message)
+        if overlap_error:
+            return None, overlap_error
+
         # 验证标签格式（与编辑时一致）
         mark_str = str(mark).strip()
         tags = [t.strip() for t in mark_str.split(',') if t.strip()]
@@ -232,11 +243,10 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
             is_valid, error_msg = EnvPoolManager.validate_single_tag(tag)
             if not is_valid:
                 return None, f"标签 '{tag}' 不合法：{error_msg}"
-            # 验证标签在扩展信息中有对应配置
-            if not extra_message.get(tag):
-                return None, f"标签 '{tag}' 在扩展信息中缺少对应配置"
-            if not isinstance(extra_message.get(tag), dict):
-                return None, f"标签 '{tag}' 的配置必须是JSON对象格式"
+            # 验证标签在扩展信息中有对应配置（多个标签可共用一份配置）
+            config_error = tag_config_error(extra_message, tag)
+            if config_error:
+                return None, config_error
 
         return EnvMachine(
             namespace=str(namespace),
@@ -401,7 +411,7 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         :param mark: 标签（模糊查询）
         :param available: 是否启用
         :param note: 备注（模糊查询）
-        :param extra_message: 扩展信息（模糊查询，可搜索手机号、用户名等值）
+        :param extra_message: 扩展信息（模糊查询，可搜索手机号、用户名等值，支持中文）
         :param page: 页码
         :param page_size: 每页数量
         :return: (机器列表, 总数)
@@ -440,9 +450,11 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
             filters.append(EnvMachine.note.ilike(f"%{escaped_note}%"))
 
         if extra_message:
+            # 列是 json 类型，写入时中文被存成 \uXXXX 转义，直接转 text 搜不到中文；
+            # 先转 jsonb 再转 text 得到的是还原后的字符，中英文都能模糊匹配
             escaped_extra_message = extra_message.replace("%", r"\%").replace("_", r"\_")
             filters.append(
-                cast(EnvMachine.extra_message, Text).ilike(
+                cast(cast(EnvMachine.extra_message, JSONB), Text).ilike(
                     f"%{escaped_extra_message}%", escape="\\"
                 )
             )
@@ -960,7 +972,7 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
         校验规则：
         1. mark 字段必须存在且不为空
         2. extra_message 字段必须存在且为有效 dict
-        3. 对于 mark 中的每个标签，extra_message[tag] 必须存在且为 dict
+        3. 对于 mark 中的每个标签，扩展信息中必须有对应配置（多个标签可共用一份配置）
 
         Args:
             db: 数据库会话
@@ -995,29 +1007,14 @@ class EnvMachineService(BaseService[EnvMachine, EnvMachineCreateSchema, EnvMachi
                 })
                 continue
 
-            # 校验 3: 标签与扩展信息匹配
-            mark_str = str(mark).strip()
-            tags = [t.strip() for t in mark_str.split(',') if t.strip()]
-            validation_failed = False
-            for tag in tags:
-                if not extra_message.get(tag):
-                    skipped_items.append({
-                        "id": str(machine.id),
-                        "ip": machine.ip or "",
-                        "reason": f"标签 '{tag}' 在扩展信息中缺少对应配置"
-                    })
-                    validation_failed = True
-                    break
-                if not isinstance(extra_message.get(tag), dict):
-                    skipped_items.append({
-                        "id": str(machine.id),
-                        "ip": machine.ip or "",
-                        "reason": f"标签 '{tag}' 的配置必须是对象格式"
-                    })
-                    validation_failed = True
-                    break
-
-            if validation_failed:
+            # 校验 3: 标签与扩展信息匹配（每个标签都有配置，多个标签可共用一份）
+            config_error = first_tag_config_error(extra_message, str(mark).strip())
+            if config_error:
+                skipped_items.append({
+                    "id": str(machine.id),
+                    "ip": machine.ip or "",
+                    "reason": config_error
+                })
                 continue
 
             # 校验通过，启用设备

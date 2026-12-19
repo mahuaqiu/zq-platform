@@ -19,6 +19,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.env_machine.lock_manager import EnvLockManager, LockAcquireError
+from core.env_machine.extra_message import get_tag_config
 from core.env_machine.model import EnvMachine
 from core.env_machine.log_service import EnvMachineLogService
 from core.env_machine.log_schema import EnvMachineLogCreate, EnvMachineLogUpdate
@@ -388,7 +389,8 @@ class EnvPoolManager:
         合并机器信息和扩展信息
 
         基础字段：id, ip, port, device_type, device_sn
-        扩展字段：从 extra_message[申请标签] 中取所有字段合并到响应
+        扩展字段：从 extra_message 中申请标签对应的配置取所有字段合并到响应；
+        多个标签共用一份配置时（key 为逗号分隔的标签），按 key 里的标签匹配
 
         注意：返回的 device_type 是从申请标签提取的前缀，
         例如申请 web_browser 标签时返回 device_type: web
@@ -419,9 +421,8 @@ class EnvPoolManager:
             result["device_sn"] = machine_data.get("device_sn")
 
         # 合并扩展信息（账号配置）
-        extra_message = machine_data.get("extra_message") or {}
-        tag_extra = extra_message.get(request_tag) or {}
-        if isinstance(tag_extra, dict):
+        tag_extra = get_tag_config(machine_data.get("extra_message"), request_tag)
+        if tag_extra:
             result.update(tag_extra)
 
         return result

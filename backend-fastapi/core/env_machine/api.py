@@ -45,6 +45,7 @@ from core.env_machine.service import (
     EnvMachineService,
     register_env_machine as register_env_machine_service,
 )
+from core.env_machine.extra_message import tag_overlap_error
 from core.env_machine.pool_manager import EnvPoolManager
 from core.env_machine.auth import verify_env_apply_auth
 from core.env_machine.debug_service import DebugActionService
@@ -419,6 +420,12 @@ async def update_env_machine(
         is_valid, error_msg = EnvPoolManager.validate_mark_field(data.mark)
         if not is_valid:
             raise HTTPException(status_code=400, detail=error_msg)
+
+    # 同一个标签不能出现在多个配置 key 里（申请时取到哪份会取决于书写顺序）
+    if data.extra_message is not None:
+        overlap_error = tag_overlap_error(data.extra_message)
+        if overlap_error:
+            raise HTTPException(status_code=400, detail=overlap_error)
 
     update_data = data.model_dump(exclude_unset=True)
     if "device_sn" in update_data and not update_data["device_sn"]:
