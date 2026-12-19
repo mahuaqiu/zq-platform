@@ -6,7 +6,6 @@
 import asyncio
 import re
 import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -44,6 +43,8 @@ from core.test_report.utils import (
     business_day_range,
     extract_rounds,
     resolve_aggregation_task_ids,
+    to_utc_naive,
+    utc_now,
 )
 
 
@@ -107,7 +108,7 @@ async def save_upload_log(
 ) -> None:
     """写入或更新一行上传日志：一个 HTML 文件一行，同一个文件重复上传只更新地址和时间"""
     # 数据库列没有时区，统一存 UTC，避免依赖 PostgreSQL 会话时区。
-    upload_time = datetime.now(timezone.utc).replace(tzinfo=None)
+    upload_time = utc_now()
 
     async def load_record() -> Optional[TestReportUploadLog]:
         result = await db.execute(
@@ -171,6 +172,8 @@ async def report_fail(
         return ResponseModel(message="上报成功")
 
     # 有长度上限的字段超长时截断：失败记录丢了比字段被截更糟
+    # Agent 上报的 failTime 是不带时区的本地时间（datetime.now().isoformat()），
+    # 入库前换成 UTC，和 upload_time / execute_time 落在同一时基上。
     detail = TestReportDetail(
         task_project_id=data.task_project_id,
         task_name=data.task_name[:MAX_TASK_NAME_LENGTH],
@@ -181,7 +184,7 @@ async def report_fail(
         round=data.round,
         testcase_block_id=data.testcase_block_id,
         log_url=data.log_url,
-        fail_time=data.fail_time,
+        fail_time=to_utc_naive(data.fail_time),
     )
     db.add(detail)
     await db.commit()
@@ -263,7 +266,7 @@ async def get_report_list(
     page: int = Query(default=1, ge=1, description="页码"),
     page_size: int = Query(default=20, ge=1, le=100, alias="pageSize", description="每页数量"),
     task_name: Optional[str] = Query(None, alias="taskName", description="任务名称筛选"),
-    business_date: Optional[str] = Query(None, alias="businessDate", description="业务日 YYYY-MM-DD，窗口 [D-1 15:00, D 15:00)"),
+    business_date: Optional[str] = Query(None, alias="businessDate", description="业务日 YYYY-MM-DD（业务时区），窗口 [D-1 15:00, D 15:00)"),
     db: AsyncSession = Depends(get_db)
 ):
     """获取报告列表（支持任务名称筛选、分页、聚合显示、业务日过滤）"""

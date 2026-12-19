@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     TEST_REPORT_REFRESH_DEBOUNCE_SECONDS: float = 2  # 汇总刷新队列的静默期（秒）
     TEST_REPORT_REFRESH_MAX_RETRIES: int = 5  # 汇总重算失败后的最大重试次数
     TEST_REPORT_READ_REPAIR_THRESHOLD_SECONDS: float = 10  # 读时校验：汇总落后原始数据超过多少秒就同步重算
+    TEST_REPORT_BUSINESS_TIMEZONE: str = "Asia/Shanghai"  # 日报业务日所用的时区（库里的时间统一存 UTC）
 
     # OAuth配置
     GRANT_ADMIN_TO_OAUTH_USER: bool = False  # 是否给OAuth用户授予管理员权限

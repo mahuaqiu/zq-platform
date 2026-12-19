@@ -25,9 +25,11 @@ class SqliteSession:
     def add(self, obj):
         self._session.add(obj)
 
-    async def execute(self, stmt):
+    async def execute(self, stmt, params=None):
         self.queries += 1
-        return self._session.execute(stmt)
+        if params is None:
+            return self._session.execute(stmt)
+        return self._session.execute(stmt, params)
 
     async def commit(self):
         self.commits += 1

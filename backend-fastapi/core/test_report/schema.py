@@ -55,6 +55,11 @@ class TestReportDetailResponse(BaseModel):
     fail_time: Optional[datetime] = Field(None, alias="failTime")
     sys_create_datetime: datetime = Field(..., alias="createTime")
 
+    # 库里按 UTC 存（上报的本地时间入库时已换算），输出带上 Z，由前端转成本地时间
+    @field_serializer("fail_time", when_used="json")
+    def serialize_fail_time(self, value):
+        return serialize_utc_datetime(value)
+
     class Config:
         populate_by_name = True
         from_attributes = True

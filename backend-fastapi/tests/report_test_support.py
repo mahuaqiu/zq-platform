@@ -10,7 +10,7 @@ from sqlalchemy import select
 from core.test_report.model import TestReportDetail, TestReportSummary, TestReportUploadLog
 from tests.upgrade_queue_test_support import SqliteSession
 
-# 基准时间：业务日 2026-12-06 的窗口内
+# 基准时间（库里的 UTC 裸时间）：12-05 20:00 UTC = 12-06 04:00 北京时间，落在业务日 12-06 的窗口内
 T0 = datetime(2026, 12, 5, 20, 0, 0)
 
 

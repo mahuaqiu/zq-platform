@@ -17,6 +17,7 @@ from core.test_report.summary_refresh import ensure_fresh, ensure_missing_summar
 from core.test_report.utils import (
     calculate_pass_rate,
     business_day_range,
+    business_today,
     compute_daily_summary,
     compute_daily_stats,
     filter_rows_in_window,
@@ -210,7 +211,7 @@ class TestReportSummaryService(BaseService[TestReportSummary, FailReportCreate, 
     ) -> TypingList[dict]:
         """最近 N 个业务日的状态点统计（平铺/聚合两模式；today 供测试注入）"""
         aggregation_map = settings.task_aggregation_map
-        today = today or datetime.now().date()
+        today = today or business_today()
 
         # 补建丢失的首次刷新，并只修复状态点所覆盖的业务日窗口。
         first_day = today - timedelta(days=days - 1)

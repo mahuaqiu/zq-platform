@@ -4,10 +4,14 @@
 测试报告工具函数
 """
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import List as TypingList, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 from app.config import settings
+
+# 业务日边界：当天这个整点（业务时区）之后的执行归下一个业务日
+BUSINESS_DAY_SPLIT_HOUR = 15
 
 
 def parse_task_base_name(task_name: str) -> str:
@@ -106,23 +110,47 @@ def resolve_aggregation_task_ids(summary_id: str) -> Optional[TypingList[str]]:
     return settings.task_aggregation_map.get(summary_id)
 
 
+def get_business_tz() -> ZoneInfo:
+    """日报业务日所用的时区（TEST_REPORT_BUSINESS_TIMEZONE，默认 Asia/Shanghai）。"""
+    return ZoneInfo(settings.TEST_REPORT_BUSINESS_TIMEZONE)
+
+
+def utc_now() -> datetime:
+    """库里的统一时基：UTC 裸时间的"现在"（列不带时区）。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def to_utc_naive(value: datetime) -> datetime:
+    """换成库里的统一时基：UTC 裸时间。带时区的先换算，裸时间按业务时区解释。"""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=get_business_tz())
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def business_today() -> date:
+    """业务时区的今天：日期横条默认选中的业务日，不随服务器时区变。"""
+    return datetime.now(get_business_tz()).date()
+
+
 def business_day_range(date_str: str) -> Tuple[datetime, datetime]:
     """
-    计算业务日窗口 [D-1 15:00, D 15:00)，含头不含尾。
+    计算业务日窗口 [D-1 15:00, D 15:00)，含头不含尾，按业务时区划界后换算成 UTC 裸时间。
 
     早上看"今天"的日报 = 昨天 15:00 之后到今天 15:00 之前的执行。
+    库里的 execute_time / upload_time 统一存 UTC 裸时间（见 api.save_upload_log），
+    窗口必须换算到同一时基再比较，否则边界会整体偏掉一个时差。
 
-    :param date_str: 业务日，格式 YYYY-MM-DD
-    :return: (窗口起点, 窗口终点) naive datetime
+    :param date_str: 业务日，格式 YYYY-MM-DD（业务时区）
+    :return: (窗口起点, 窗口终点) naive UTC datetime
     :raises ValueError: 日期格式非法
     """
     try:
         day = datetime.strptime(date_str, "%Y-%m-%d")
     except (TypeError, ValueError) as e:
         raise ValueError(f"业务日格式非法，需 YYYY-MM-DD: {date_str!r}") from e
-    start = datetime(day.year, day.month, day.day, 15, 0, 0) - timedelta(days=1)
-    end = datetime(day.year, day.month, day.day, 15, 0, 0)
-    return start, end
+    end = datetime(day.year, day.month, day.day, BUSINESS_DAY_SPLIT_HOUR, tzinfo=get_business_tz())
+    start = end - timedelta(days=1)
+    return to_utc_naive(start), to_utc_naive(end)
 
 
 def filter_rows_in_window(rows: TypingList, start: datetime, end: datetime) -> TypingList:

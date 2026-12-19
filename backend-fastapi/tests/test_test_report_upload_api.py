@@ -4,12 +4,14 @@
 @File: test_test_report_upload_api.py
 @Desc: 上报接口单测：上传日志按 HTML 文件留痕、taskName / caseName 可选、超长字段截断、上报后触发汇总刷新
 """
+from datetime import datetime
+
 import pytest
 from sqlalchemy import select
 
 from core.test_report import api as report_api
 from core.test_report.model import TestReportDetail
-from core.test_report.schema import FailReportCreate
+from core.test_report.schema import FailReportCreate, TestReportDetailResponse
 from tests.report_test_support import T0, add_upload, read_upload_logs, seed
 
 
@@ -180,3 +182,31 @@ class TestRefreshTrigger:
         assert response.message == "上传成功"
         assert read_upload_logs(report_db, "t-other") == []
         assert queue.requested == []
+
+
+class TestFailTimeBase:
+    """库里时间统一存 UTC 裸时间：上报的失败时间和 upload_time / execute_time 必须在同一时基上"""
+
+    async def test_fail_time_is_stored_as_utc(self, report_db, upload_env):
+        """Agent 上报的 failTime 是不带时区的北京时间：入库前换成 UTC"""
+        await report_api.report_fail(
+            FailReportCreate(
+                taskProjectID="t-utc", taskName="登录回归", caseName="用例A", caseFailStep="步骤A",
+                caseFailLog="log", failReason="reason", round=1, testcaseBlockID="blk-1",
+                logUrl=None, failTime=datetime(2026, 12, 18, 22, 55),
+            ),
+            db=report_db,
+        )
+
+        rows = report_db.read(select(TestReportDetail).where(TestReportDetail.task_project_id == "t-utc"))
+        assert rows[0][0].fail_time == datetime(2026, 12, 18, 14, 55)
+
+    def test_detail_response_marks_fail_time_as_utc(self):
+        """明细接口的 failTime 带 Z 输出，前端 new Date() 才会转成本地时间"""
+        item = TestReportDetailResponse(
+            id="1", task_project_id="t-utc", task_name="登录回归", case_name="用例A",
+            case_fail_step="步骤A", case_fail_log="log", round=1,
+            fail_time=datetime(2026, 12, 18, 14, 55), sys_create_datetime=datetime(2026, 12, 18, 14, 55),
+        )
+
+        assert item.model_dump(mode="json", by_alias=True)["failTime"] == "2026-12-18T14:55:00Z"

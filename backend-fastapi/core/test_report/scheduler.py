@@ -18,6 +18,7 @@ from sqlalchemy import delete, not_, select, update
 from app.database import AsyncSessionLocal
 from app.config import settings
 from core.test_report.model import TestReportDetail, TestReportSummary, TestReportUploadLog
+from core.test_report.utils import utc_now
 from utils.logging_config import get_logger
 
 # 使用专门的 scheduler logger
@@ -92,6 +93,8 @@ async def cleanup_old_reports(job_code: str = None, **kwargs) -> dict:
     async with AsyncSessionLocal() as db:
         try:
             now = datetime.now()
+            # upload_time 统一存 UTC（见 api.save_upload_log），保留期要按 UTC 的"现在"算
+            now_utc = utc_now()
 
             # 删除超过保留天数的明细记录（仅删除未软删除的记录）
             result = await db.execute(
@@ -105,7 +108,7 @@ async def cleanup_old_reports(job_code: str = None, **kwargs) -> dict:
             # 删除超过保留天数的上传日志
             result = await db.execute(
                 delete(TestReportUploadLog).where(
-                    TestReportUploadLog.upload_time < now - timedelta(days=upload_log_cleanup_days),
+                    TestReportUploadLog.upload_time < now_utc - timedelta(days=upload_log_cleanup_days),
                     TestReportUploadLog.is_deleted.is_(False)
                 )
             )
