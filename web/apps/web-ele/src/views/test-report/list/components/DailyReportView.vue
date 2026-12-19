@@ -5,7 +5,7 @@ import type {
   TestReportListItem,
 } from '#/api/core/test-report';
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import {
@@ -195,6 +195,18 @@ function handleSelectDate(date: string) {
   loadData();
 }
 
+// 页签按 path 共用，同一个页面实例会带着新的 ?date= 回来（详情页"返回日报"），选中日期跟着路由走
+watch(
+  () => route.query.date,
+  (date) => {
+    if (route.path !== '/test-report/list') return;
+    if (typeof date !== 'string' || date === selectedDate.value) return;
+    selectedDate.value = date;
+    currentPage.value = 1;
+    loadData();
+  },
+);
+
 function handlePageChange(page: number) {
   currentPage.value = page;
   loadData();
@@ -333,6 +345,15 @@ onMounted(async () => {
         min-width="200"
         show-overflow-tooltip
       />
+      <!-- 所有轮次执行的用例数（用例数 × 轮次），和"轮次"列一起看这个任务跑了多少 -->
+      <ElTableColumn
+        prop="executeTotal"
+        label="执行总数"
+        min-width="90"
+        align="center"
+      >
+        <template #default="{ row }">{{ row.executeTotal }}</template>
+      </ElTableColumn>
       <ElTableColumn prop="passRate" label="通过率" min-width="150">
         <template #default="{ row }">
           <PassRateCell :rate="row.passRate" />

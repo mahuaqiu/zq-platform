@@ -118,6 +118,14 @@ onMounted(() => {
         min-width="200"
         show-overflow-tooltip
       />
+      <ElTableColumn
+        prop="executeTotal"
+        label="执行总数"
+        min-width="90"
+        align="center"
+      >
+        <template #default="{ row }">{{ row.executeTotal }}</template>
+      </ElTableColumn>
       <ElTableColumn prop="executeTime" label="执行时间" min-width="140">
         <template #default="{ row }">
           {{ formatExecuteTime(row.executeTime) }}
